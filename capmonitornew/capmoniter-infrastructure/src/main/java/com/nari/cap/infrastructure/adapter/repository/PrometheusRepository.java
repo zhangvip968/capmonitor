@@ -35,28 +35,49 @@ public class PrometheusRepository  implements IPrometheusRepository {
     @Value("${prometheus.base-url}")
     private String prometheusBaseUrl;
 
+    @Value("${victoria-metrics.base-url:}")
+    private String victoriaMetricsBaseUrl;
+
     @Override
     public PrometheusResultVO query(PrometheusQueryVO queryVO) {
-        StringBuilder queryString = new StringBuilder("query=").append(urlEncode(queryVO.getQuery()));
-        if (queryVO.getTime() != null && !queryVO.getTime().trim().isEmpty()) {
-            queryString.append("&time=").append(urlEncode(queryVO.getTime()));
-        }
-        JSONObject response = doPost(QUERY_API, queryString.toString());
-        return buildPrometheusResult(response);
+        return doInstantQuery(prometheusBaseUrl, queryVO);
     }
 
     @Override
     public PrometheusResultVO queryRange(PrometheusRangeQueryVO rangeQueryVO) {
+        return doRangeQuery(prometheusBaseUrl, rangeQueryVO);
+    }
+
+    @Override
+    public PrometheusResultVO queryVictoriaMetrics(PrometheusQueryVO queryVO) {
+        return doInstantQuery(resolveVictoriaMetricsBaseUrl(), queryVO);
+    }
+
+    @Override
+    public PrometheusResultVO queryRangeVictoriaMetrics(PrometheusRangeQueryVO rangeQueryVO) {
+        return doRangeQuery(resolveVictoriaMetricsBaseUrl(), rangeQueryVO);
+    }
+
+    private PrometheusResultVO doInstantQuery(String baseUrl, PrometheusQueryVO queryVO) {
+        StringBuilder queryString = new StringBuilder("query=").append(urlEncode(queryVO.getQuery()));
+        if (queryVO.getTime() != null && !queryVO.getTime().trim().isEmpty()) {
+            queryString.append("&time=").append(urlEncode(queryVO.getTime()));
+        }
+        JSONObject response = doPost(baseUrl, QUERY_API, queryString.toString());
+        return buildPrometheusResult(response);
+    }
+
+    private PrometheusResultVO doRangeQuery(String baseUrl, PrometheusRangeQueryVO rangeQueryVO) {
         String queryString = "query=" + urlEncode(rangeQueryVO.getQuery())
                 + "&start=" + urlEncode(rangeQueryVO.getStart())
                 + "&end=" + urlEncode(rangeQueryVO.getEnd())
                 + "&step=" + urlEncode(rangeQueryVO.getStep());
-        JSONObject response = doPost(QUERY_RANGE_API, queryString);
+        JSONObject response = doPost(baseUrl, QUERY_RANGE_API, queryString);
         return buildPrometheusResult(response);
     }
 
-    private JSONObject doPost(String apiPath, String requestBody) {
-        String requestUrl = buildRequestUrl(apiPath, null);
+    private JSONObject doPost(String baseUrl, String apiPath, String requestBody) {
+        String requestUrl = buildRequestUrl(baseUrl, apiPath, null);
         return executeRequest("POST", requestUrl, requestBody);
     }
 
@@ -95,17 +116,17 @@ public class PrometheusRepository  implements IPrometheusRepository {
             }
 
             if (responseCode < 200 || responseCode >= 300) {
-                throw new RuntimeException("Prometheus query failed, status=" + responseCode + ", body=" + body);
+                throw new RuntimeException("Metrics query failed, status=" + responseCode + ", body=" + body);
             }
 
             JSONObject response = JSON.parseObject(body.toString());
             if (!"success".equalsIgnoreCase(response.getString("status"))) {
-                throw new RuntimeException("Prometheus query failed, response=" + body);
+                throw new RuntimeException("Metrics query failed, response=" + body);
             }
             return response;
         } catch (Exception e) {
-            log.error("Query prometheus failed, url={}", requestUrl, e);
-            throw new RuntimeException("Query prometheus failed", e);
+            log.error("Query metrics failed, url={}", requestUrl, e);
+            throw new RuntimeException("Query metrics failed", e);
         } finally {
             if (connection != null) {
                 connection.disconnect();
@@ -134,8 +155,14 @@ public class PrometheusRepository  implements IPrometheusRepository {
                 .build();
     }
 
-    private String buildRequestUrl(String apiPath, String queryString) {
-        String baseUrl = prometheusBaseUrl == null ? "" : prometheusBaseUrl.trim();
+    private String buildRequestUrl(String baseUrl, String apiPath, String queryString) {
+        baseUrl = normalizeBaseUrl(baseUrl);
+        if (baseUrl.isEmpty()) {
+            throw new IllegalStateException("Metrics base-url is not configured");
+        }
+        if (apiPath == null) {
+            apiPath = "";
+        }
         if (baseUrl.endsWith("/")) {
             baseUrl = baseUrl.substring(0, baseUrl.length() - 1);
         }
@@ -143,6 +170,18 @@ public class PrometheusRepository  implements IPrometheusRepository {
             return baseUrl + apiPath;
         }
         return baseUrl + apiPath + "?" + queryString;
+    }
+
+    private String resolveVictoriaMetricsBaseUrl() {
+        String baseUrl = normalizeBaseUrl(victoriaMetricsBaseUrl);
+        if (!baseUrl.isEmpty()) {
+            return baseUrl;
+        }
+        return normalizeBaseUrl(prometheusBaseUrl);
+    }
+
+    private String normalizeBaseUrl(String baseUrl) {
+        return baseUrl == null ? "" : baseUrl.trim();
     }
 
     private String urlEncode(String value) {

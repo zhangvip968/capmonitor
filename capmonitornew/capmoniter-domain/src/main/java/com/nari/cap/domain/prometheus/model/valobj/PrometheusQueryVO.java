@@ -13,6 +13,10 @@ public class PrometheusQueryVO {
 
     private String query;
 
+    private String metricName;
+
+    private String regionCode;
+
     private String time;
 
 }
