@@ -1,0 +1,34 @@
+[Unit]
+Description=Capmoniter Application
+After=syslog.target network.target
+
+[Service]
+Type=simple
+User=nari
+WorkingDirectory=/opt/capmoniter
+ExecStart=/usr/bin/java -jar \
+    -Xms6G \
+    -Xmx6G \
+    -XX:+UseG1GC \
+    -XX:MaxGCPauseMillis=200 \
+    -XX:LargePageSizeInBytes=128m \
+    -Dspring.profiles.active=prod \
+    -XX:+DisableExplicitGC \
+    -XX:+HeapDumpOnOutOfMemoryError \
+    -XX:HeapDumpPath=/var/log/capmoniter \
+    -Xloggc:/var/log/capmoniter/gc.log \
+    -XX:+PrintGCDetails \
+    -XX:+PrintGCDateStamps \
+    /opt/capmoniter/capmoniter-app.jar
+ExecStop=/bin/kill -15 $MAINPID
+Restart=always
+RestartSec=10
+
+SuccessExitStatus=143
+TimeoutStopSec=10
+
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,97 @@
+server:
+  port: 8091
+
+# 线程池配置
+thread:
+  pool:
+    executor:
+      config:
+        core-pool-size: 20
+        max-pool-size: 50
+        keep-alive-time: 5000
+        block-queue-size: 5000
+        policy: CallerRunsPolicy
+
+# 数据库配置；启动时配置数据库资源信息
+# 数据库配置
+spring:
+  datasource:
+    username: postgres
+    password: .Cgy240252729
+    url: jdbc:postgresql://110.40.167.31:5432/cap?useUnicode=true&characterEncoding=utf8&ssl=false
+    driver-class-name: org.postgresql.Driver
+  # Redis 配置
+  redis:
+    host: 110.40.167.31
+    port: 16379
+    password:
+    database: 0
+    timeout: 3000ms
+    lettuce:
+      pool:
+        max-active: 8
+        max-wait: -1ms
+        max-idle: 8
+        min-idle: 0
+  hikari:
+    pool-name: Capmoniter_HikariCP
+    minimum-idle: 15
+    idle-timeout: 180000
+    maximum-pool-size: 25
+    auto-commit: true
+    max-lifetime: 1800000
+    connection-timeout: 30000
+    connection-test-query: SELECT 1
+  type: com.zaxxer.hikari.HikariDataSource
+  session:
+    store-type: redis
+    redis:
+      namespace: cap
+
+  # 允许 Bean 定义覆盖
+  main:
+    allow-bean-definition-overriding: true
+
+prometheus:
+  base-url: http://10.10.22.20:31965
+
+xxl:
+  job:
+    enable: false
+
+nari:
+  ndp:
+    web:
+      security:
+        host: http://127.0.0.1
+        cors:
+          allowed-origins:
+            - http://127.0.0.1
+            - http://localhost
+          allowed-methods:
+            - GET
+            - POST
+            - PUT
+            - DELETE
+            - OPTIONS
+          allowed-headers:
+            - "*"
+          allow-credentials: true
+          max-age: 3600
+        gird-run-mode: grid_performance
+
+
+# 日志
+logging:
+  level:
+    root: info
+  config: classpath:logback-spring.xml
+
+
+
+
+mybatis
+  mapper-locations: classpath*:mapper/**/*.xml,classpath*:/mapper/**/*.xml,classpath*:/mybatis/mapper/*.xml
+  configuration:
+    # MyBatis 配置
+    database-id: PostgreSQL

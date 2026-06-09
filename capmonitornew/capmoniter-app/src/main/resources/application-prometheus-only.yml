@@ -1,0 +1,35 @@
+server:
+  port: 8092
+  servlet:
+    context-path: /cap
+spring:
+  application:
+    name: capmoniter-prometheus-only
+  main:
+    allow-bean-definition-overriding: true
+  cloud:
+    nacos:
+      config:
+        enabled: false
+        import-check:
+          enabled: false
+      discovery:
+        enabled: false
+        register-enabled: false
+
+thread:
+  pool:
+    executor:
+      config:
+        core-pool-size: 4
+        max-pool-size: 8
+        keep-alive-time: 60
+        block-queue-size: 100
+        policy: CallerRunsPolicy
+
+prometheus:
+  base-url: http://10.10.22.20:31965
+
+logging:
+  level:
+    root: info
