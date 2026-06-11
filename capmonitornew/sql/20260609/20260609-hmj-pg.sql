@@ -118,6 +118,19 @@ INSERT INTO prom_region (region_code, region_name, parent_code, level, sort) VAL
                                                                                  ('820000','澳门特别行政区','all',2,34);
 
 
+-- 添加总部指标编码字段
+ALTER TABLE prom_metric_lib
+    ADD COLUMN IF NOT EXISTS hq_metric_code VARCHAR(64) NOT NULL DEFAULT '';
+-- 添加字段注释
+COMMENT ON COLUMN prom_metric_lib.hq_metric_code IS '总部指标编码';
+
+-- 添加标签名称映射字段
+ALTER TABLE prom_metric_lib
+    ADD COLUMN IF NOT EXISTS label_name_map JSONB DEFAULT NULL;
+-- 添加字段注释
+COMMENT ON COLUMN prom_metric_lib.label_name_map IS '标签名称映射，如{"instance":"实例","job":"任务"}，将标签key替换为中文显示名';
+
+
 
 -- XXL-JOB PostgreSQL 完整初始化脚本
 DROP TABLE IF EXISTS xxl_job_log_report;

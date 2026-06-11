@@ -45,7 +45,7 @@ public class VmAgentSender implements IVmAgentSender {
 
     /** 构建 Prometheus Line Protocol */
     private String buildLineProtocol(VmMetric metric) {
-        StringBuilder line = new StringBuilder(metric.getMetricName());
+        StringBuilder line = new StringBuilder(metric.getName());
         Map<String, String> labels = metric.getLabels();
         if (!CollectionUtils.isEmpty(labels)) {
             line.append("{");
