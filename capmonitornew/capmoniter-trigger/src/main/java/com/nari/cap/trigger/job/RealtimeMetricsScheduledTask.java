@@ -1,0 +1,19 @@
+package com.nari.cap.trigger.job;
+
+import com.nari.cap.domain.job.service.MetricsCollectService;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+
+import javax.annotation.Resource;
+
+@Component
+public class RealtimeMetricsScheduledTask {
+    @Resource
+    private MetricsCollectService metricsCollectService;
+
+    //model_invocation_total、model_invocation_failed_total、model_input_token_total、model_output_token_total、model_prefix_cache_token_total
+    @Scheduled(cron = "0 */1 * * * ?") // 每1分钟执行
+    public void collectRealtimeMetrics() {
+        metricsCollectService.collectRealtimeUtilizationMetrics();
+    }
+}
