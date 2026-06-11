@@ -3,16 +3,39 @@ package com.nari.cap.trigger.http;
 import com.nari.cap.domain.prometheus.model.valobj.MetricsResultVO;
 import com.nari.cap.domain.prometheus.model.valobj.PrometheusQueryVO;
 import com.nari.cap.domain.prometheus.model.valobj.PrometheusRangeQueryVO;
+import com.nari.cap.domain.prometheus.model.valobj.PrometheusResultVO;
+import com.nari.cap.domain.prometheus.model.valobj.PushMetricRequestVO;
+import com.nari.cap.domain.prometheus.model.valobj.QueryWithTransformRequestVO;
 import com.nari.cap.domain.prometheus.service.PrometheusService;
 import com.nari.cap.types.common.Response;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import javax.annotation.Resource;
 import java.util.List;
+import java.util.Map;
 
+/**
+ * Prometheus指标查询与推送控制器
+ * <p>
+ * 提供以下HTTP接口：
+ * <ul>
+ *   <li>POST /api/v1/prometheus/instant - 即时查询（原始数据，不做指标名/标签名替换）</li>
+ *   <li>POST /api/v1/prometheus/range - 区间查询（原始数据，不做指标名/标签名替换）</li>
+ *   <li>POST /api/v1/prometheus/queryWithTransform - 带指标名/标签名替换和PromQL变量替换的即时查询（单指标）</li>
+ *   <li>POST /api/v1/prometheus/queryAllWithTransform - 根据区域查询所有启用指标的转换后数据</li>
+ *   <li>POST /api/v1/prometheus/queryWithTransformAndPush - 查询单指标转换后数据并推送到VictoriaMetrics</li>
+ *   <li>POST /api/v1/prometheus/queryAllWithTransformAndPush - 查询区域所有指标转换后数据并推送到VictoriaMetrics</li>
+ *   <li>POST /api/v1/prometheus/pushMetric - 推送单个指标到VictoriaMetrics</li>
+ *   <li>POST /api/v1/prometheus/pushAllMetrics - 批量推送所有启用指标到VictoriaMetrics</li>
+ * </ul>
+ *
+ * @see com.nari.cap.domain.prometheus.service.PrometheusService
+ */
 @RestController
 @RequestMapping("/api/v1/prometheus")
 public class PrometheusController {
@@ -20,16 +43,196 @@ public class PrometheusController {
     @Resource
     private PrometheusService prometheusService;
 
+    /**
+     * 即时查询Prometheus指标数据
+     * <p>
+     * 查询指定指标在某一时间点的采样值，不做指标名/标签名替换。
+     *
+     * @param request 查询参数，包含metricName、regionCode和可选的time
+     * @return 采样结果
+     */
     @PostMapping("/instant")
     public Response<MetricsResultVO> instantQuery(@RequestBody PrometheusQueryVO request) {
         MetricsResultVO metricsResultVO = prometheusService.instantQuery(request.getMetricName(), request.getRegionCode(), request.getTime());
         return Response.success(metricsResultVO);
     }
 
-
+    /**
+     * 区间查询Prometheus指标数据
+     * <p>
+     * 查询指定指标在一段时间范围内的采样值，不做指标名/标签名替换。
+     *
+     * @param request 区间查询参数
+     * @return 采样结果列表
+     */
     @PostMapping("/range")
     public Response<List<MetricsResultVO>> range(@RequestBody PrometheusRangeQueryVO request) {
-        List<MetricsResultVO> metricsResultVOList = prometheusService.rangeQuery(request.getMetricName(),request.getRegionCode(),request.getStart(),request.getEnd(),request.getStep(), request.getStepUnit());
+        List<MetricsResultVO> metricsResultVOList = prometheusService.rangeQuery(request.getMetricName(), request.getRegionCode(), request.getStart(), request.getEnd(), request.getStep(), request.getStepUnit());
         return Response.success(metricsResultVOList);
+    }
+
+    /**
+     * 带指标名/标签名替换的即时查询
+     * <p>
+     * 查询Prometheus数据后，根据 prom_metric_lib 表中配置的 hq_metric_code 和 label_name_map，
+     * 替换查询结果中的指标名称和标签名称。
+     * <p>
+     * 替换规则：
+     * <ul>
+     *   <li>指标名称：如果有 hq_metric_code，将 __name__ 替换为 hq_metric_code；没有则保留原值</li>
+     *   <li>标签名称：根据 label_name_map 将原始标签key替换为中文显示名</li>
+     * </ul>
+     * <p>
+     * PromQL变量替换：
+     * <ul>
+     *   <li>promql 中的 $cluster、$host_name 等占位符会根据 variables 参数替换为实际值</li>
+     *   <li>例如 variables={"cluster":"prod-cluster","host_name":"node1|node2"}</li>
+     * </ul>
+     *
+     * @param request 查询请求参数，包含metricName、region、time和可选的variables
+     * @return 替换后的查询结果
+     */
+    @PostMapping("/queryWithTransform")
+    public Response<PrometheusResultVO> queryWithTransform(@RequestBody QueryWithTransformRequestVO request) {
+        // 参数校验
+        if (StringUtils.isBlank(request.getMetricName())) {
+            return Response.fail("metricName不能为空");
+        }
+        if (StringUtils.isBlank(request.getRegion())) {
+            return Response.fail("region不能为空");
+        }
+        PrometheusResultVO result = prometheusService.queryWithMetricTransform(
+                request.getMetricName(), request.getRegion(), request.getTime(), request.getVariables());
+        return Response.success(result);
+    }
+
+    /**
+     * 根据区域查询所有启用指标的转换后数据
+     * <p>
+     * 查询指定区域下所有 status=1 的指标配置，
+     * 逐一执行 替换PromQL变量→查询Prometheus→替换指标名/标签名 流程，
+     * 将所有指标的转换结果合并返回。
+     * <p>
+     * 每个指标独立查询，某个指标失败不影响其他指标。
+     *
+     * @param request 查询请求参数，region必填，metricName可选（不传时查询该区域所有指标）
+     * @return 合并后的查询结果
+     */
+    @PostMapping("/queryAllWithTransform")
+    public Response<PrometheusResultVO> queryAllWithTransform(@RequestBody QueryWithTransformRequestVO request) {
+        // 参数校验：只需region必填，metricName可选
+        if (StringUtils.isBlank(request.getRegion())) {
+            return Response.fail("region不能为空");
+        }
+        PrometheusResultVO result = prometheusService.queryAllMetricsWithTransform(
+                request.getRegion(), request.getTime(), request.getVariables());
+        return Response.success(result);
+    }
+
+    /**
+     * 查询单个指标转换后数据并推送到VictoriaMetrics
+     * <p>
+     * 完整流程：查询指标配置→替换PromQL变量→查询Prometheus→替换指标名/标签名→拼接JSON→推送到VictoriaMetrics
+     * <p>
+     * 返回转换后的数据和推送结果。
+     *
+     * @param request 查询请求参数，metricName和region必填，time和variables可选
+     * @return 包含转换数据(data)和推送结果(pushSuccess)
+     */
+    @PostMapping("/queryWithTransformAndPush")
+    public Response<Map<String, Object>> queryWithTransformAndPush(@RequestBody QueryWithTransformRequestVO request) {
+        // 参数校验
+        if (StringUtils.isBlank(request.getMetricName())) {
+            return Response.fail("metricName不能为空");
+        }
+        if (StringUtils.isBlank(request.getRegion())) {
+            return Response.fail("region不能为空");
+        }
+        Map<String, Object> result = prometheusService.queryAndPushMetric(
+                request.getMetricName(), request.getRegion(), request.getTime(), request.getVariables());
+        return Response.success(result);
+    }
+
+    /**
+     * 根据区域查询所有启用指标转换后数据并推送到VictoriaMetrics
+     * <p>
+     * 完整流程：查询该区域所有启用指标→逐个替换变量→查询Prometheus→替换指标名/标签名→
+     * 合并结果→拼接JSON→推送到VictoriaMetrics
+     * <p>
+     * 返回转换后的数据、推送结果和统计信息。
+     *
+     * @param request 查询请求参数，region必填，time和variables可选
+     * @return 包含转换数据(data)、推送结果(pushSuccess)和统计信息
+     */
+    @PostMapping("/queryAllWithTransformAndPush")
+    public Response<Map<String, Object>> queryAllWithTransformAndPush(@RequestBody QueryWithTransformRequestVO request) {
+        // 参数校验：只需region必填
+        if (StringUtils.isBlank(request.getRegion())) {
+            return Response.fail("region不能为空");
+        }
+        Map<String, Object> result = prometheusService.queryAllAndPushMetrics(
+                request.getRegion(), request.getTime(), request.getVariables());
+        return Response.success(result);
+    }
+
+    /**
+     * 推送单个指标到VictoriaMetrics
+     * <p>
+     * 完整流程：查询指标配置 → 替换PromQL变量 → 查询Prometheus区间数据 → 替换指标名/标签名 →
+     * 拼接VictoriaMetrics JSON行格式 → 推送到 /insert/0/prometheus/api/v1/import
+     * <p>
+     * @param request 推送请求参数，包含region、metricName、start、end、step和可选的variables
+     * @return 推送结果
+     */
+    @PostMapping("/pushMetric")
+    public Response<Boolean> pushMetric(@RequestBody PushMetricRequestVO request) {
+        // 参数校验
+        if (StringUtils.isBlank(request.getRegion())) {
+            return Response.fail("region不能为空");
+        }
+        if (StringUtils.isBlank(request.getMetricName())) {
+            return Response.fail("metricName不能为空");
+        }
+        if (StringUtils.isBlank(request.getStart())) {
+            return Response.fail("start不能为空");
+        }
+        if (StringUtils.isBlank(request.getEnd())) {
+            return Response.fail("end不能为空");
+        }
+        if (StringUtils.isBlank(request.getStep())) {
+            return Response.fail("step不能为空");
+        }
+
+        boolean success = prometheusService.pushMetricToVictoriaMetrics(
+                request.getMetricName(), request.getRegion(),
+                request.getStart(), request.getEnd(), request.getStep(),
+                request.getVariables());
+        return success ? Response.success(true) : Response.fail("推送失败");
+    }
+
+    /**
+     * 批量推送所有启用指标到VictoriaMetrics
+     * <p>
+     * 遍历 prom_metric_lib 表中所有 status=1 的指标配置，
+     * 逐一执行 查询→替换指标名/标签名→拼接JSON→推送 流程。
+     * <p>
+     * 返回每个指标的推送状态，便于排查失败指标。
+     * @return 每个指标的推送结果列表
+     */
+    @PostMapping("/pushAllMetrics")
+    public Response<List<Map<String, Object>>> pushAllMetrics(@RequestBody PushMetricRequestVO request) {
+        // 参数校验
+        if (StringUtils.isBlank(request.getStart())) {
+            return Response.fail("start不能为空");
+        }
+        if (StringUtils.isBlank(request.getEnd())) {
+            return Response.fail("end不能为空");
+        }
+        if (StringUtils.isBlank(request.getStep())) {
+            return Response.fail("step不能为空");
+        }
+
+        List<Map<String, Object>> results = prometheusService.pushAllMetricsToVictoriaMetrics(request.getStart(), request.getEnd(), request.getStep(), request.getVariables());
+        return Response.success(results);
     }
 }
