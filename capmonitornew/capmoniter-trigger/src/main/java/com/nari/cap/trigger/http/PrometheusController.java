@@ -4,6 +4,8 @@ import com.nari.cap.domain.prometheus.model.valobj.MetricsResultVO;
 import com.nari.cap.domain.prometheus.model.valobj.PrometheusQueryVO;
 import com.nari.cap.domain.prometheus.model.valobj.PrometheusRangeQueryVO;
 import com.nari.cap.domain.prometheus.model.valobj.PrometheusResultVO;
+import com.nari.cap.domain.prometheus.model.valobj.ProvinceMetricResultVO;
+import com.nari.cap.domain.prometheus.model.valobj.ProvinceMetricsRequestVO;
 import com.nari.cap.domain.prometheus.model.valobj.PushMetricRequestVO;
 import com.nari.cap.domain.prometheus.model.valobj.QueryWithTransformRequestVO;
 import com.nari.cap.domain.prometheus.service.PrometheusService;
@@ -234,5 +236,35 @@ public class PrometheusController {
 
         List<Map<String, Object>> results = prometheusService.pushAllMetricsToVictoriaMetrics(request.getStart(), request.getEnd(), request.getStep(), request.getVariables());
         return Response.success(results);
+    }
+
+    /**
+     * 多指标省份聚合查询
+     * <p>
+     * 根据用户传入的多个指标名和区域编码，从 prom_metric_lib 表匹配每个指标的 PromQL 配置，
+     * 多线程并发查询 VictoriaMetrics，将各指标结果按省份（province 标签）分组聚合返回。
+     * <p>
+     * 省份名称通过 prom_region 表解析，确保返回的是可读的中文名称。
+     * <p>
+     * 单个指标查询失败不影响其他指标，无省份标签的结果行会被跳过。
+     *
+     * @param request 请求参数，包含 metricNames（必填）、region（必填）、time（可选）、variables（可选）
+     * @return 按省份分组的指标数据列表，每个省份对象包含 provinceCode、provinceName、metrics 列表
+     */
+    @PostMapping("/provinceMetrics")
+    public Response<List<ProvinceMetricResultVO>> provinceMetrics(
+            @RequestBody ProvinceMetricsRequestVO request) {
+        // 参数校验
+        if (request.getMetricNames() == null || request.getMetricNames().isEmpty()) {
+            return Response.fail("metricNames不能为空");
+        }
+        if (StringUtils.isBlank(request.getRegion())) {
+            return Response.fail("region不能为空");
+        }
+
+        List<ProvinceMetricResultVO> result = prometheusService.queryMetricsByProvinceGrouped(
+                request.getMetricNames(), request.getRegion(),
+                request.getTime(), request.getVariables());
+        return Response.success(result);
     }
 }
