@@ -307,6 +307,11 @@ public class PrometheusService {
             log.warn("Metric config not found, metricName={}, region={}", metricName, regionCode);
             return null;
         }
+        return queryAndPushMetric(entity, variables, metricName, regionCode, time);
+    }
+
+    public Map<String, Object> queryAndPushMetric(PromMetricLibEntity entity, Map<String, String> variables,String metricName, String regionCode,
+                                                   String time) {
         PrometheusResultVO transformedVO = queryAndTransformEntity(entity, time, regionCode, variables);
         if (transformedVO == null || transformedVO.getResult() == null || transformedVO.getResult().isEmpty()) {
             log.warn("No data after transform, metricName={}, region={}", metricName, regionCode);
@@ -325,7 +330,6 @@ public class PrometheusService {
         result.put("pushSuccess", pushSuccess);
         return result;
     }
-
     /**
      * 查询单个指标→转换→拼接JSON→推送到VictoriaMetrics（仅返回推送结果）
      * <p>
@@ -685,7 +689,7 @@ public class PrometheusService {
      * @param variables  PromQL变量映射（可为空）
      * @return 转换后的查询结果，查询无数据时返回null
      */
-    private PrometheusResultVO queryAndTransformEntity(PromMetricLibEntity entity, String time,
+    public PrometheusResultVO queryAndTransformEntity(PromMetricLibEntity entity, String time,
                                                         String regionCode, Map<String, String> variables) {
         String resolvedPromql = resolvePromqlVariables(entity.getPromql(), variables);
         log.info("Resolved PromQL: metricName={}, original={}, resolved={}",
