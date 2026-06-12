@@ -207,10 +207,16 @@ public class MetricsCollectService {
                     long[] timestamps = new long[pointCount];
 
                     for (int i = 0; i < pointCount; i++) {
-                        // 数值变化：随机波动 + 正弦趋势，确保每个点数值不同
-                        double randomFactor = Math.random() * 2 - 1;
-                        double trendFactor = Math.sin(i * 0.7 + Math.random()) * 0.15;
-                        double value = baseValue + variance * randomFactor + baseValue * trendFactor;
+                        double value;
+                        if (variance == 0) {
+                            // 原值模式：直接使用 baseValue，不做任何波动
+                            value = baseValue;
+                        } else {
+                            // 波动模式：随机波动 + 正弦趋势
+                            double randomFactor = Math.random() * 2 - 1;
+                            double trendFactor = Math.sin(i * 0.7 + Math.random()) * 0.15;
+                            value = baseValue + variance * randomFactor + baseValue * trendFactor;
+                        }
                         values[i] = Math.max(0, Math.round(value * 100.0) / 100.0);
                         timestamps[i] = now - (pointCount - 1 - i) * intervalMs;
                     }
@@ -304,40 +310,40 @@ public class MetricsCollectService {
                 Arrays.asList(
                         createLabels("province", "1"),
                         createLabels("province", "320000")
-                ), 2.5E10, 1.0E9, 15, intervalMs));
+                ), 2.5E10, 1.0E9, 1, intervalMs));
         // computing_power_allocated_total
         futureList.add(asyncMockAndBuild("computing_power_allocated_total",
                 Arrays.asList(
                         createLabels("province", "1"),
                         createLabels("province", "320000")
-                ), 2.0E10, 8.0E8, 15, intervalMs));
+                ), 2.0E10, 8.0E8, 1, intervalMs));
         // server_total - 全网
         futureList.add(asyncMockAndBuild("server_total",
                 Arrays.asList(
                         createLabels("province", "1", "chip_type", "npu", "status", "operational"),
                         createLabels("province", "1", "chip_type", "nvidia", "status", "operational"),
                         createLabels("province", "1", "chip_type", "npu", "status", "monitoring")
-                ), 300, 30, 15, intervalMs));
+                ), 300, 30, 1, intervalMs));
         // server_total - 江苏省
         futureList.add(asyncMockAndBuild("server_total",
                 Arrays.asList(
                         createLabels("province", "320000", "chip_type", "npu", "status", "operational"),
                         createLabels("province", "320000", "chip_type", "nvidia", "status", "operational"),
                         createLabels("province", "320000", "chip_type", "npu", "status", "monitoring")
-                ), 60, 6, 15, intervalMs));
+                ), 60, 6, 1, intervalMs));
         // ai_card_total - 全网
         futureList.add(asyncMockAndBuild("ai_card_total",
                 Arrays.asList(
                         createLabels("province", "1", "chip_type", "npu", "chip_model", "910B", "status", "operational"),
                         createLabels("province", "1", "chip_type", "nvidia", "chip_model", "A100", "status", "operational"),
                         createLabels("province", "1", "chip_type", "npu", "chip_model", "910C", "status", "operational")
-                ), 1000, 100, 15, intervalMs));
+                ), 1000, 100, 1, intervalMs));
         // ai_card_total - 江苏省
         futureList.add(asyncMockAndBuild("ai_card_total",
                 Arrays.asList(
                         createLabels("province", "320000", "chip_type", "npu", "chip_model", "910B", "status", "operational"),
                         createLabels("province", "320000", "chip_type", "nvidia", "chip_model", "A100", "status", "operational")
-                ), 200, 20, 15, intervalMs));
+                ), 200, 20, 1, intervalMs));
 
         // 等待所有异步任务完成
         CompletableFuture.allOf(futureList.toArray(new CompletableFuture[0])).join();
@@ -357,34 +363,215 @@ public class MetricsCollectService {
                 Arrays.asList(
                         createLabels("province", "1"),
                         createLabels("province", "320000")
-                ), 100000, 10000, 5, intervalMs));
+                ), 100000, 10000, 1, intervalMs));
         // model_invocation_failed_total
         futureList.add(asyncMockAndBuild("model_invocation_failed_total",
                 Arrays.asList(
                         createLabels("province", "1"),
                         createLabels("province", "320000")
-                ), 500, 50, 5, intervalMs));
+                ), 500, 50, 1, intervalMs));
         // model_input_token_total
         futureList.add(asyncMockAndBuild("model_input_token_total",
                 Arrays.asList(
                         createLabels("province", "1"),
                         createLabels("province", "320000")
-                ), 5.0E7, 5.0E6, 5, intervalMs));
+                ), 5.0E7, 5.0E6, 1, intervalMs));
         // model_output_token_total
         futureList.add(asyncMockAndBuild("model_output_token_total",
                 Arrays.asList(
                         createLabels("province", "1"),
                         createLabels("province", "320000")
-                ), 3.0E7, 3.0E6, 5, intervalMs));
+                ), 3.0E7, 3.0E6, 1, intervalMs));
         // model_prefix_cache_token_total
         futureList.add(asyncMockAndBuild("model_prefix_cache_token_total",
                 Arrays.asList(
                         createLabels("province", "1"),
                         createLabels("province", "320000")
-                ), 5.0E6, 5.0E5, 5, intervalMs));
+                ), 5.0E6, 5.0E5, 1, intervalMs));
 
         // 等待所有异步任务完成
         CompletableFuture.allOf(futureList.toArray(new CompletableFuture[0])).join();
+    }
+
+    // ===================== 5. 全网省全量真实数据模拟推送 =====================
+
+    /**
+     * 按照文档真实数据，为所有网省生成并推送指标到VictoriaMetrics（默认波动模式）
+     * <p>
+     * 等同于调用 {@link #mockAllProvincesRealMetrics(boolean)} 传入 true
+     */
+    public void mockAllProvincesRealMetrics() {
+        mockAllProvincesRealMetrics(true);
+    }
+
+    /**
+     * 按照文档真实数据，为所有网省生成并推送指标到VictoriaMetrics
+     * <p>
+     * 覆盖以下指标（与图片指标标签规范一致）：
+     * <ul>
+     *   <li>computing_power_total - 算力总量(PFLOPS)，标签：province</li>
+     *   <li>server_total - 服务器总数，标签：province, chip_type, status</li>
+     *   <li>ai_card_total - 加速卡总数，标签：province, chip_type, chip_model, status</li>
+     *   <li>ai_card_power_utilization - 算力利用率(%)，标签：province, type(avg/max)</li>
+     *   <li>ai_card_time_power_utilization - 分时段算力利用率(%)，标签：province, work(on/off)</li>
+     *   <li>ai_card_memory_utilization - 显存利用率(%)，标签：province, type(avg)</li>
+     * </ul>
+     *
+     * @param withVariance true=波动模式（variance = baseValue * 比例）；false=原值模式（variance=0，精确推送文档原始值）
+     */
+    public void mockAllProvincesRealMetrics(boolean withVariance) {
+        List<CompletableFuture<Map<String, Object>>> futureList = new ArrayList<>();
+        long intervalMs = 60 * 1000L;
+
+        // ========== 各网省真实数据 ==========
+        // 格式：regionCode, 总算力(PFLOPS), 在运服务器数, 卡数, 算力利用率avg%, 算力峰值利用率max%, 显存利用率avg%, 工作时段利用率%, 非工作时段利用率%
+        Object[][] provinceData = {
+                // 全网汇总
+                {"1",       1433.0,  1013, 7032,  5.37,  11.70, 3.04, 100.00, 55.41},
+                // 北京
+                {"110000",   97.67,    41,  376,  1.93,   4.61, 0.94,  76.00, 44.39},
+                // 天津
+                {"120000",   43.70,    44,  224,  3.90,   8.31, 2.27, 100.00, 28.36},
+                // 河北
+                {"130000",   50.71,    55,  292,  5.69,  11.10, 3.69, 100.00, 68.96},
+                // 冀北（内蒙古/蒙东方向，编码150000）
+                {"150000",   29.94,    15,  127,  7.59,  14.75, 4.94,  99.02, 44.45},
+                // 山西
+                {"140000",   41.10,    46,  386,  5.41,  10.28, 3.61, 100.00, 47.95},
+                // 山东
+                {"370000",  129.65,    70,  380, 14.88,  30.24, 9.20,  98.05, 56.80},
+                // 上海
+                {"310000",   27.82,    21,  116,  0.95,   3.25, 0.10,  97.86, 49.59},
+                // 江苏
+                {"320000",  141.64,    80,  553,  7.12,  15.85, 3.89, 100.00, 52.52},
+                // 浙江
+                {"330000",   97.55,    54,  498,  5.40,  13.02, 2.58, 100.00, 57.86},
+                // 安徽
+                {"340000",  104.62,    58,  430,  6.51,  14.62, 3.51, 100.00, 66.81},
+                // 福建
+                {"350000",   38.15,    38,  189,  8.42,  12.88, 6.77, 100.00, 74.32},
+                // 湖北
+                {"420000",   39.02,    23,  139,  4.69,  10.53, 2.53,  95.00, 56.64},
+                // 湖南
+                {"430000",   38.92,    39,  256, 10.33,  17.09, 7.83, 100.00, 54.49},
+                // 河南
+                {"410000",   36.72,    30,  308,  6.43,  15.38, 3.12, 100.00, 68.30},
+                // 江西
+                {"360000",   54.97,    52,  304,  7.49,  15.60, 4.49, 100.00, 42.01},
+                // 辽宁
+                {"210000",   23.80,    16,  164,  3.92,  11.81, 1.00, 100.00, 62.95},
+                // 吉林
+                {"220000",   31.62,    30,  234,  4.29,   9.43, 2.39, 100.00, 55.27},
+                // 黑龙江
+                {"230000",   19.21,    13,  116,  3.44,   8.85, 1.44, 100.00, 68.92},
+                // 陕西
+                {"610000",   49.04,    51,  260,  1.85,   5.69, 0.43, 100.00, 64.90},
+                // 甘肃
+                {"620000",   40.79,    25,  152, 14.96,  34.56, 7.71, 100.00, 73.88},
+                // 青海
+                {"630000",   26.04,    16,   92,  5.06,  13.17, 2.06,  97.00, 58.07},
+                // 宁夏
+                {"640000",   28.04,    21,  129,  1.76,   6.25, 0.10, 100.00, 50.08},
+                // 新疆
+                {"650000",   71.37,    62,  428,  7.70,  14.65, 5.13, 100.00, 46.16},
+                // 四川
+                {"510000",   80.12,    47,  256,  3.02,   6.59, 1.70,  77.00, 47.00},
+                // 重庆
+                {"500000",   55.06,    34,  212,  1.92,   6.16, 0.35, 100.00, 74.01},
+                // 西藏
+                {"540000",   15.26,    16,   76,  0.35,   1.03, 0.10,  65.00, 29.40},
+        };
+
+        // ---- computing_power_total：逐省推送，baseValue取真实算力值 ----
+        for (Object[] row : provinceData) {
+            String prov = (String) row[0];
+            double totalPflops = (Double) row[1] * 1e15; // 转换为实际算力单位
+            futureList.add(asyncMockAndBuild("computing_power_total",
+                    java.util.Collections.singletonList(createLabels("province", prov)),
+                    totalPflops, withVariance ? totalPflops * 0.01 : 0, 1, intervalMs));
+        }
+
+        // ---- server_total（npu在运 + nvidia在运） ----
+        for (Object[] row : provinceData) {
+            String prov = (String) row[0];
+            int serverCount = (Integer) row[2];
+            // npu在运约占80%，nvidia约占20%
+            int npuCount = (int) (serverCount * 0.8);
+            int nvidiaCount = serverCount - npuCount;
+            futureList.add(asyncMockAndBuild("server_total",
+                    java.util.Arrays.asList(
+                            createLabels("province", prov, "chip_type", "npu", "status", "operational"),
+                            createLabels("province", prov, "chip_type", "nvidia", "status", "operational")
+                    ), npuCount, withVariance ? npuCount * 0.05 : 0, 1, intervalMs));
+            // nvidia单独一条
+            futureList.add(asyncMockAndBuild("server_total",
+                    java.util.Collections.singletonList(
+                            createLabels("province", prov, "chip_type", "nvidia", "status", "operational")
+                    ), nvidiaCount, withVariance ? nvidiaCount * 0.05 : 0, 1, intervalMs));
+        }
+
+        // ---- ai_card_total（910B npu在运） ----
+        for (Object[] row : provinceData) {
+            String prov = (String) row[0];
+            int cardCount = (Integer) row[3];
+            int npuCards = (int) (cardCount * 0.8);
+            int nvidiaCards = cardCount - npuCards;
+            futureList.add(asyncMockAndBuild("ai_card_total",
+                    java.util.Arrays.asList(
+                            createLabels("province", prov, "chip_type", "npu", "chip_model", "910B", "status", "operational"),
+                            createLabels("province", prov, "chip_type", "nvidia", "chip_model", "nvidia-H200", "status", "operational")
+                    ), npuCards, withVariance ? npuCards * 0.05 : 0, 1, intervalMs));
+            futureList.add(asyncMockAndBuild("ai_card_total",
+                    java.util.Collections.singletonList(
+                            createLabels("province", prov, "chip_type", "nvidia", "chip_model", "nvidia-H200", "status", "operational")
+                    ), nvidiaCards, withVariance ? nvidiaCards * 0.05 : 0, 1, intervalMs));
+        }
+
+        // ---- ai_card_power_utilization（avg & max） ----
+        for (Object[] row : provinceData) {
+            String prov = (String) row[0];
+            double avgUtil = (Double) row[4];
+            double maxUtil = (Double) row[5];
+            futureList.add(asyncMockAndBuild("ai_card_power_utilization",
+                    java.util.Arrays.asList(
+                            createLabels("province", prov, "type", "avg"),
+                            createLabels("province", prov, "type", "max")
+                    ), avgUtil, withVariance ? avgUtil * 0.05 : 0, 1, intervalMs));
+            // max单独推
+            futureList.add(asyncMockAndBuild("ai_card_power_utilization",
+                    java.util.Collections.singletonList(createLabels("province", prov, "type", "max")),
+                    maxUtil, withVariance ? maxUtil * 0.05 : 0, 1, intervalMs));
+        }
+
+        // ---- ai_card_memory_utilization（avg） ----
+        for (Object[] row : provinceData) {
+            String prov = (String) row[0];
+            double memUtil = (Double) row[6];
+            futureList.add(asyncMockAndBuild("ai_card_memory_utilization",
+                    java.util.Collections.singletonList(createLabels("province", prov, "type", "avg")),
+                    memUtil, withVariance ? memUtil * 0.05 : 0, 1, intervalMs));
+        }
+
+        // ---- ai_card_time_power_utilization（工作时段on + 非工作时段off） ----
+        for (Object[] row : provinceData) {
+            String prov = (String) row[0];
+            double workOn  = (Double) row[7];
+            double workOff = (Double) row[8];
+            futureList.add(asyncMockAndBuild("ai_card_time_power_utilization",
+                    java.util.Arrays.asList(
+                            createLabels("province", prov, "work", "on"),
+                            createLabels("province", prov, "work", "off")
+                    ), workOn, withVariance ? workOn * 0.05 : 0, 1, intervalMs));
+            // off单独推
+            futureList.add(asyncMockAndBuild("ai_card_time_power_utilization",
+                    java.util.Collections.singletonList(createLabels("province", prov, "work", "off")),
+                    workOff, withVariance ? workOff * 0.05 : 0, 1, intervalMs));
+        }
+
+        log.info("mockAllProvincesRealMetrics 开始推送全量省份数据, withVariance={}, 任务数={}", withVariance, futureList.size());
+        // 等待所有推送任务完成
+        CompletableFuture.allOf(futureList.toArray(new CompletableFuture[0])).join();
+        log.info("mockAllProvincesRealMetrics 全量省份数据推送完成, withVariance={}", withVariance);
     }
 
     // ===================== 4. 基础元数据模拟数据 1h =====================
