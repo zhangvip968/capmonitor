@@ -15,86 +15,141 @@ import java.util.Base64;
 
 /**
  * HTTP公共工具类
- * <p>
- * 从 {@link com.nari.cap.infrastructure.adapter.repository.PrometheusRepository} 中抽取的通用HTTP请求方法，
- * 供 PrometheusRepository（查询Prometheus）和 VictoriaMetricsRepository（推送数据到VictoriaMetrics） 共同复用。
- * <p>
- * 提供三种核心能力：
- * <ul>
- *   <li>{@link #executeRequest} - 通用HTTP请求，支持GET/POST，返回JSONObject（用于Prometheus查询）</li>
- *   <li>{@link #doPostForm} - 表单POST快捷方法（用于Prometheus /api/v1/query 等接口）</li>
- *   <li>{@link #postJson} - JSON格式POST，返回成功/失败布尔值（用于VictoriaMetrics /api/v1/import 推送）</li>
- * </ul>
- *
- * @see com.nari.cap.infrastructure.adapter.repository.PrometheusRepository
- * @see com.nari.cap.infrastructure.adapter.repository.VictoriaMetricsRepository
+ * 通用HTTP请求工具，支持GET/POST、表单/JSON、Basic Auth、多格式响应返回
  */
 @Slf4j
 public class HttpUtil {
 
     /** 默认连接超时时间（毫秒） */
     private static final int DEFAULT_CONNECT_TIMEOUT = 5000;
-
     /** 默认读取超时时间（毫秒） */
     private static final int DEFAULT_READ_TIMEOUT = 10000;
 
+    // ===================== 【底层通用私有公共方法 - 全局复用】 =====================
+
     /**
-     * 执行HTTP请求，返回JSONObject响应
-     * <p>
-     * 通用HTTP请求方法，支持GET和POST。POST时会将requestBody写入输出流。
-     * 请求成功后，将响应体解析为JSONObject返回。
-     * <p>
-     * 使用场景：查询Prometheus的 /api/v1/query 和 /api/v1/query_range 接口
-     *
-     * @param method      请求方法，支持 "GET" 或 "POST"
-     * @param requestUrl  完整的请求URL（含协议、主机、端口、路径、查询参数）
-     * @param requestBody 请求体内容，POST时使用；GET时可传null
-     * @param contentType Content-Type请求头，如 "application/x-www-form-urlencoded; charset=UTF-8"
-     * @return 服务端返回的JSON响应体，解析为JSONObject
-     * @throws RuntimeException 当HTTP状态码非2xx或请求发生异常时抛出
+     * 构建 Basic Auth 认证请求头 Value
+     * @param username 用户名
+     * @param password 密码
+     * @return 编码后的 Authorization 值，为空则返回 null
      */
-    public static JSONObject executeRequest(String method, String requestUrl, String requestBody, String contentType) {
+    private static String buildBasicAuth(String username, String password) {
+        if (username == null || username.trim().isEmpty()
+                || password == null || password.trim().isEmpty()) {
+            return null;
+        }
+        String credentials = username + ":" + password;
+        byte[] encodeBytes = Base64.getEncoder().encode(credentials.getBytes(StandardCharsets.UTF_8));
+        return "Basic " + new String(encodeBytes, StandardCharsets.UTF_8);
+    }
+
+    /**
+     * 读取响应流，返回原始字符串
+     * @param connection 连接对象
+     * @return 响应全文
+     */
+    private static String readResponse(HttpURLConnection connection) throws Exception {
+        int responseCode = connection.getResponseCode();
+        InputStream stream = responseCode >= 200 && responseCode < 300
+                ? connection.getInputStream()
+                : connection.getErrorStream();
+
+        if (stream == null) {
+            return "";
+        }
+
+        StringBuilder sb = new StringBuilder();
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                sb.append(line).append("\n");
+            }
+        }
+        return sb.toString();
+    }
+
+    /**
+     * 统一设置连接基础参数 + Basic Auth
+     * @param connection 连接对象
+     * @param auth Basic Auth 头内容（可为null）
+     */
+    private static void setCommonConnectionProps(HttpURLConnection connection, String auth) {
+        connection.setConnectTimeout(DEFAULT_CONNECT_TIMEOUT);
+        connection.setReadTimeout(DEFAULT_READ_TIMEOUT);
+        if (auth != null) {
+            connection.setRequestProperty("Authorization", auth);
+        }
+    }
+
+    /**
+     * 写入 POST 请求体
+     * @param connection 连接对象
+     * @param body 请求体字符串
+     * @param contentType 内容类型
+     */
+    private static void writePostBody(HttpURLConnection connection, String body, String contentType) throws Exception {
+        connection.setDoOutput(true);
+        connection.setRequestProperty("Content-Type", contentType);
+        byte[] bodyBytes = body == null ? new byte[0] : body.getBytes(StandardCharsets.UTF_8);
+        connection.setRequestProperty("Content-Length", String.valueOf(bodyBytes.length));
+
+        try (OutputStream os = connection.getOutputStream()) {
+            os.write(bodyBytes);
+            os.flush();
+        }
+    }
+
+    /**
+     * 校验响应状态码，非2xx直接抛异常
+     * @param responseCode 响应码
+     * @param responseBody 响应体
+     * @param requestType 请求类型（GET/POST）用于日志
+     */
+    private static void checkResponseCode(int responseCode, String responseBody, String requestType) {
+        if (responseCode < 200 || responseCode >= 300) {
+            throw new RuntimeException(requestType + " request failed, status=" + responseCode + ", body=" + responseBody);
+        }
+    }
+
+    // ===================== 【通用顶层请求方法】 =====================
+
+    /**
+     * 通用HTTP请求，返回JSONObject
+     * @param method 请求方式 GET/POST
+     * @param requestUrl 请求地址
+     * @param requestBody 请求体
+     * @param contentType 内容类型
+     * @param username BasicAuth用户名
+     * @param password BasicAuth密码
+     * @return 解析后的JSONObject
+     */
+    public static JSONObject executeRequest(String method, String requestUrl, String requestBody,
+                                            String contentType, String username, String password) {
         HttpURLConnection connection = null;
         try {
             URL url = new URL(requestUrl);
             connection = (HttpURLConnection) url.openConnection();
             connection.setRequestMethod(method);
-            connection.setConnectTimeout(DEFAULT_CONNECT_TIMEOUT);
-            connection.setReadTimeout(DEFAULT_READ_TIMEOUT);
             connection.setRequestProperty("Accept", "application/json");
+
+            // 基础配置 + 认证
+            String auth = buildBasicAuth(username, password);
+            setCommonConnectionProps(connection, auth);
+
+            // POST 写入请求体
             if ("POST".equals(method)) {
-                byte[] bodyBytes = requestBody == null ? new byte[0] : requestBody.getBytes(StandardCharsets.UTF_8);
-                connection.setDoOutput(true);
-                connection.setRequestProperty("Content-Type", contentType);
-                connection.setRequestProperty("Content-Length", String.valueOf(bodyBytes.length));
-                OutputStream outputStream = connection.getOutputStream();
-                outputStream.write(bodyBytes);
-                outputStream.flush();
-                outputStream.close();
+                writePostBody(connection, requestBody, contentType);
             }
 
-            int responseCode = connection.getResponseCode();
-            StringBuilder body = new StringBuilder();
-            InputStream stream = responseCode >= 200 && responseCode < 300
-                    ? connection.getInputStream()
-                    : connection.getErrorStream();
-            if (stream != null) {
-                BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8));
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    body.append(line);
-                }
-                reader.close();
-            }
+            // 读取响应 & 校验状态
+            String respBody = readResponse(connection);
+            int code = connection.getResponseCode();
+            checkResponseCode(code, respBody, method);
 
-            if (responseCode < 200 || responseCode >= 300) {
-                throw new RuntimeException("HTTP request failed, status=" + responseCode + ", body=" + body);
-            }
-
-            return JSON.parseObject(body.toString());
+            return JSON.parseObject(respBody);
         } catch (Exception e) {
-            log.error("HTTP request failed, url={}", requestUrl, e);
-            throw new RuntimeException("HTTP request failed", e);
+            log.error("HTTP {} request failed, url={}", method, requestUrl, e);
+            throw new RuntimeException("HTTP " + method + " request failed", e);
         } finally {
             if (connection != null) {
                 connection.disconnect();
@@ -102,91 +157,44 @@ public class HttpUtil {
         }
     }
 
+    // ===================== 【业务快捷方法 - 表单POST / JSON POST】 =====================
+
     /**
-     * 执行POST请求（application/x-www-form-urlencoded格式），返回JSONObject响应
-     * <p>
-     * 封装 {@link #executeRequest}，固定使用POST方法和表单Content-Type。
-     * 适用于Prometheus的查询接口，其请求参数以form形式提交。
-     *
-     * @param requestUrl 完整的请求URL
-     * @param requestBody 表单格式的请求体，如 "query=up&time=1234567890"
-     * @return 服务端返回的JSON响应体，解析为JSONObject
+     * 表单POST（application/x-www-form-urlencoded）返回JSONObject
      */
     public static JSONObject doPostForm(String requestUrl, String requestBody) {
-        return executeRequest("POST", requestUrl, requestBody, "application/x-www-form-urlencoded; charset=UTF-8");
+        return executeRequest("POST", requestUrl, requestBody,
+                "application/x-www-form-urlencoded; charset=UTF-8", null, null);
     }
 
     /**
-     * 执行POST请求，推送JSON数据到指定URL（不带认证）
-     * <p>
-     * 详见 {@link #postJson(String, String, String, String)}
-     *
-     * @param requestUrl 目标URL
-     * @param jsonBody   JSON格式的请求体
-     * @return true-推送成功，false-推送失败
+     * JSON格式POST，无认证，返回是否成功
      */
     public static boolean postJson(String requestUrl, String jsonBody) {
         return postJson(requestUrl, jsonBody, null, null);
     }
 
     /**
-     * 执行POST请求，推送JSON数据到指定URL（支持Basic Auth认证）
-     * <p>
-     * 与无认证版本不同，此方法：
-     * <ul>
-     *   <li>当username和password非空时，添加HTTP Basic Authentication请求头</li>
-     *   <li>Authorization头格式：Basic base64(username:password)</li>
-     * </ul>
-     * <p>
-     * 使用场景：推送数据到需要认证的VictoriaMetrics集群端点
-     *
-     * @param requestUrl 目标URL，如 http://10.149.157.101:8427/api/v1/import
-     * @param jsonBody   JSON格式的请求体
-     * @param username   Basic Auth用户名（可为null，表示不认证）
-     * @param password   Basic Auth密码（可为null，表示不认证）
-     * @return true-推送成功（HTTP 2xx），false-推送失败
+     * JSON格式POST，支持Basic Auth，返回是否成功
      */
     public static boolean postJson(String requestUrl, String jsonBody, String username, String password) {
         HttpURLConnection connection = null;
+        final String contentType = "application/json; charset=UTF-8";
         try {
             URL url = new URL(requestUrl);
             connection = (HttpURLConnection) url.openConnection();
             connection.setRequestMethod("POST");
-            connection.setConnectTimeout(DEFAULT_CONNECT_TIMEOUT);
-            connection.setReadTimeout(DEFAULT_READ_TIMEOUT);
-            connection.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
 
-            // 设置Basic Auth认证头（用户名和密码非空时生效）
-            if (username != null && !username.trim().isEmpty()
-                    && password != null && !password.trim().isEmpty()) {
-                String credentials = username + ":" + password;
-                String encodedAuth = Base64.getEncoder().encodeToString(credentials.getBytes(StandardCharsets.UTF_8));
-                connection.setRequestProperty("Authorization", "Basic " + encodedAuth);
-            }
-
-            byte[] bodyBytes = jsonBody == null ? new byte[0] : jsonBody.getBytes(StandardCharsets.UTF_8);
-            connection.setDoOutput(true);
-            connection.setRequestProperty("Content-Length", String.valueOf(bodyBytes.length));
-            OutputStream outputStream = connection.getOutputStream();
-            outputStream.write(bodyBytes);
-            outputStream.flush();
-            outputStream.close();
+            String auth = buildBasicAuth(username, password);
+            setCommonConnectionProps(connection, auth);
+            writePostBody(connection, jsonBody, contentType);
 
             int responseCode = connection.getResponseCode();
             if (responseCode >= 200 && responseCode < 300) {
                 return true;
             }
-            // 读取错误响应
-            StringBuilder errorBody = new StringBuilder();
-            InputStream errorStream = connection.getErrorStream();
-            if (errorStream != null) {
-                BufferedReader reader = new BufferedReader(new InputStreamReader(errorStream, StandardCharsets.UTF_8));
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    errorBody.append(line);
-                }
-                reader.close();
-            }
+            // 读取错误信息
+            String errorBody = readResponse(connection);
             log.error("POST JSON failed, status={}, body={}", responseCode, errorBody);
             return false;
         } catch (Exception e) {
@@ -199,22 +207,62 @@ public class HttpUtil {
         }
     }
 
+    // ===================== 【GET 请求系列】 =====================
+
     /**
-     * 构建请求URL
-     * <p>
-     * 将baseUrl、apiPath、queryString拼接成完整URL。
-     * 自动处理baseUrl末尾的斜杠，避免出现双斜杠。
-     * <p>
-     * 示例：
-     * <pre>
-     * buildRequestUrl("http://localhost:9090", "/api/v1/query", "query=up") → "http://localhost:9090/api/v1/query?query=up"
-     * buildRequestUrl("http://localhost:9090/", "/api/v1/import", null)     → "http://localhost:9090/api/v1/import"
-     * </pre>
-     *
-     * @param baseUrl     基础URL，如 http://localhost:9090，末尾有无斜杠均可
-     * @param apiPath     API路径，如 /api/v1/query
-     * @param queryString 查询参数字符串（可为null或空），如 "query=up&time=123"
-     * @return 拼接后的完整URL
+     * GET 请求，返回JSONObject（无认证）
+     */
+    public static JSONObject doGet(String requestUrl) {
+        return doGet(requestUrl, null, null);
+    }
+
+    /**
+     * GET 请求，返回JSONObject（支持Basic Auth）
+     */
+    public static JSONObject doGet(String requestUrl, String username, String password) {
+        return executeRequest("GET", requestUrl, null, null, username, password);
+    }
+
+    /**
+     * GET 请求，返回原始字符串（无认证）
+     */
+    public static String doGetString(String requestUrl) {
+        return doGetString(requestUrl, null, null);
+    }
+
+    /**
+     * GET 请求，返回原始字符串（支持Basic Auth）
+     */
+    public static String doGetString(String requestUrl, String username, String password) {
+        HttpURLConnection connection = null;
+        try {
+            URL url = new URL(requestUrl);
+            connection = (HttpURLConnection) url.openConnection();
+            connection.setRequestMethod("GET");
+            connection.setRequestProperty("Accept", "application/json, text/plain, */*");
+
+            String auth = buildBasicAuth(username, password);
+            setCommonConnectionProps(connection, auth);
+
+            String respBody = readResponse(connection);
+            int code = connection.getResponseCode();
+            checkResponseCode(code, respBody, "GET");
+
+            return respBody;
+        } catch (Exception e) {
+            log.error("GET string request failed, url={}", requestUrl, e);
+            throw new RuntimeException("GET request failed", e);
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
+    }
+
+    // ===================== 【URL 拼接工具】 =====================
+
+    /**
+     * 拼接完整请求URL，自动处理首尾斜杠与查询参数
      */
     public static String buildRequestUrl(String baseUrl, String apiPath, String queryString) {
         String base = baseUrl == null ? "" : baseUrl.trim();
