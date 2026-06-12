@@ -394,33 +394,500 @@ public class MetricsCollectService {
      */
     public void mockBaseInfoMetrics() {
         List<CompletableFuture<Map<String, Object>>> futureList = new ArrayList<>();
-        long intervalMs = 60 * 1000L; // 1分钟间隔
+        long now = System.currentTimeMillis();
+        // model_total - 全网
+//        futureList.add(asyncMockAndBuild("model_total",
+//                Arrays.asList(
+//                        createLabels("province", "1", "category", "semantic", "active", "true"),
+//                        createLabels("province", "1", "category", "multimodal", "active", "true"),
+//                        createLabels("province", "1", "category", "visual", "active", "false")
+//                ), 25, 2, 1, intervalMs));
+//        // model_total - 江苏省
+//        futureList.add(asyncMockAndBuild("model_total",
+//                Arrays.asList(
+//                        createLabels("province", "320000", "category", "semantic", "active", "true"),
+//                        createLabels("province", "320000", "category", "multimodal", "active", "true")
+//                ), 5, 1, 1, intervalMs));
+//        // model_business_app - 全网
+//        futureList.add(asyncMockAndBuild("model_business_app",
+//                Arrays.asList(
+//                        createLabels("province", "1")
+//                ), 30, 3, 1, intervalMs));
+//        // model_business_app - 江苏省
+//        futureList.add(asyncMockAndBuild("model_business_app",
+//                Arrays.asList(
+//                        createLabels("province", "320000")
+//                ), 6, 1, 1, intervalMs));
+//
+//        // 等待所有异步任务完成
+//        CompletableFuture.allOf(futureList.toArray(new CompletableFuture[0])).join();
+//    }
+//
+//
+//    public void mockAllMetrics() {
+//        List<CompletableFuture<Map<String, Object>>> futureList = new ArrayList<>();
+//        long now = System.currentTimeMillis(); // 只使用当前时间戳 1 个
+//        // memory_utilization
+//        // 1 北京 110000 → 44.39
+//        futureList.add(asyncMockAndBuild("memory_utilization",
+//                Arrays.asList(createLabels("province", "110000", "type", "avg")),
+//                44.39, now));
+//
+//        // 2 天津 120000 → 28.36
+//        futureList.add(asyncMockAndBuild("memory_utilization",
+//                Arrays.asList(createLabels("province", "120000", "type", "avg")),
+//                28.36, now));
+//
+//        // 3 河北 130000 → 68.96
+//        futureList.add(asyncMockAndBuild("memory_utilization",
+//                Arrays.asList(createLabels("province", "130001", "type", "avg")),
+//                68.96, now));
+//
+//        // 4 冀北 130000 → 44.45
+//        futureList.add(asyncMockAndBuild("memory_utilization",
+//                Arrays.asList(createLabels("province", "130000", "type", "avg")),
+//                44.45, now));
+//
+//        // 5 山西 140000 → 47.95
+//        futureList.add(asyncMockAndBuild("memory_utilization",
+//                Arrays.asList(createLabels("province", "140000", "type", "avg")),
+//                47.95, now));
+//
+//        // 6 山东 370000 → 56.80
+//        futureList.add(asyncMockAndBuild("memory_utilization",
+//                Arrays.asList(createLabels("province", "370000", "type", "avg")),
+//                56.80, now));
+//
+//        // 7 辽宁 210000 → 62.95
+//        futureList.add(asyncMockAndBuild("memory_utilization",
+//                Arrays.asList(createLabels("province", "210000", "type", "avg")),
+//                62.95, now));
+//
+//        // 8 吉林 220000 → 55.27
+//        futureList.add(asyncMockAndBuild("memory_utilization",
+//                Arrays.asList(createLabels("province", "220000", "type", "avg")),
+//                55.27, now));
+//
+//        // 9 黑龙江 230000 → 68.92
+//        futureList.add(asyncMockAndBuild("memory_utilization",
+//                Arrays.asList(createLabels("province", "230000", "type", "avg")),
+//                68.92, now));
+//
+//        // 10 蒙东 150000 → 51.97
+//        futureList.add(asyncMockAndBuild("memory_utilization",
+//                Arrays.asList(createLabels("province", "150000", "type", "avg")),
+//                51.97, now));
+//
+//        // 11 上海 310000 → 49.59
+//        futureList.add(asyncMockAndBuild("memory_utilization",
+//                Arrays.asList(createLabels("province", "310000", "type", "avg")),
+//                49.59, now));
+//
+//        // 12 江苏 320000 → 52.52
+//        futureList.add(asyncMockAndBuild("memory_utilization",
+//                Arrays.asList(createLabels("province", "320000", "type", "avg")),
+//                52.52, now));
+//
+//        // 13 浙江 330000 → 57.86
+//        futureList.add(asyncMockAndBuild("memory_utilization",
+//                Arrays.asList(createLabels("province", "330000", "type", "avg")),
+//                57.86, now));
+//
+//        // 14 安徽 340000 → 66.81
+//        futureList.add(asyncMockAndBuild("memory_utilization",
+//                Arrays.asList(createLabels("province", "340000", "type", "avg")),
+//                66.81, now));
+//
+//        // 15 福建 350000 → 74.32
+//        futureList.add(asyncMockAndBuild("memory_utilization",
+//                Arrays.asList(createLabels("province", "350000", "type", "avg")),
+//                74.32, now));
+//
+//        // 16 江西 360000 → 42.01
+//        futureList.add(asyncMockAndBuild("memory_utilization",
+//                Arrays.asList(createLabels("province", "360000", "type", "avg")),
+//                42.01, now));
+//
+//        // 17 河南 410000 → 68.30
+//        futureList.add(asyncMockAndBuild("memory_utilization",
+//                Arrays.asList(createLabels("province", "410000", "type", "avg")),
+//                68.30, now));
+//
+//        // 18 湖北 420000 → 56.64
+//        futureList.add(asyncMockAndBuild("memory_utilization",
+//                Arrays.asList(createLabels("province", "420000", "type", "avg")),
+//                56.64, now));
+//
+//        // 19 湖南 430000 → 54.49
+//        futureList.add(asyncMockAndBuild("memory_utilization",
+//                Arrays.asList(createLabels("province", "430000", "type", "avg")),
+//                54.49, now));
+//
+//        // 20 重庆 500000 → 74.01
+//        futureList.add(asyncMockAndBuild("memory_utilization",
+//                Arrays.asList(createLabels("province", "500000", "type", "avg")),
+//                74.01, now));
+//
+//        // 21 四川 510000 → 47.00
+//        futureList.add(asyncMockAndBuild("memory_utilization",
+//                Arrays.asList(createLabels("province", "510000", "type", "avg")),
+//                47.00, now));
+//
+//        // 22 西藏 540000 → 29.40
+//        futureList.add(asyncMockAndBuild("memory_utilization",
+//                Arrays.asList(createLabels("province", "540000", "type", "avg")),
+//                29.40, now));
+//
+//        // 23 陕西 610000 → 64.90
+//        futureList.add(asyncMockAndBuild("memory_utilization",
+//                Arrays.asList(createLabels("province", "610000", "type", "avg")),
+//                64.90, now));
+//
+//        // 24 甘肃 620000 → 73.88
+//        futureList.add(asyncMockAndBuild("memory_utilization",
+//                Arrays.asList(createLabels("province", "620000", "type", "avg")),
+//                73.88, now));
+//
+//        // 25 青海 630000 → 58.07
+//        futureList.add(asyncMockAndBuild("memory_utilization",
+//                Arrays.asList(createLabels("province", "630000", "type", "avg")),
+//                58.07, now));
+//
+//        // 26 宁夏 640000 → 50.08
+//        futureList.add(asyncMockAndBuild("memory_utilization",
+//                Arrays.asList(createLabels("province", "640000", "type", "avg")),
+//                50.08, now));
+//
+//        // 27 新疆 650000 → 46.16
+//        futureList.add(asyncMockAndBuild("memory_utilization",
+//                Arrays.asList(createLabels("province", "650000", "type", "avg")),
+//                46.16, now));
+//
+//
+//
+//        //cpu_utilization
+//        // 1 北京 110000
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "110000", "type", "avg")),
+//                1.93, now));
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "110000", "type", "max")),
+//                4.61, now));
+//
+//// 2 辽宁 210000
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "210000", "type", "avg")),
+//                3.92, now));
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "210000", "type", "max")),
+//                11.81, now));
+//
+//// 3 四川 510000
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "510000", "type", "avg")),
+//                3.02, now));
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "510000", "type", "max")),
+//                6.59, now));
+//
+//// 4 陕西 610000
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "610000", "type", "avg")),
+//                1.85, now));
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "610000", "type", "max")),
+//                5.69, now));
+//
+//// 5 新疆 650000
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "650000", "type", "avg")),
+//                7.70, now));
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "650000", "type", "max")),
+//                14.65, now));
+//
+//// 6 湖北 420000
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "420000", "type", "avg")),
+//                4.69, now));
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "420000", "type", "max")),
+//                10.53, now));
+//
+//// 7 浙江 330000
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "330000", "type", "avg")),
+//                5.40, now));
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "330000", "type", "max")),
+//                13.02, now));
+//
+//// 8 重庆 500000
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "500000", "type", "avg")),
+//                1.92, now));
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "500000", "type", "max")),
+//                6.16, now));
+//
+//// 9 冀北 130001
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "130001", "type", "avg")),
+//                7.59, now));
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "130001", "type", "max")),
+//                14.75, now));
+//
+//// 10 吉林 220000
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "220000", "type", "avg")),
+//                4.29, now));
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "220000", "type", "max")),
+//                9.43, now));
+//
+//// 11 山西 140000
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "140000", "type", "avg")),
+//                5.41, now));
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "140000", "type", "max")),
+//                10.28, now));
+//
+//// 12 河南 410000
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "410000", "type", "avg")),
+//                6.43, now));
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "410000", "type", "max")),
+//                15.38, now));
+//
+//// 13 山东 370000
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "370000", "type", "avg")),
+//                14.88, now));
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "370000", "type", "max")),
+//                30.24, now));
+//
+//// 14 西藏 540000
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "540000", "type", "avg")),
+//                0.35, now));
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "540000", "type", "max")),
+//                1.03, now));
+//
+//// 15 河北 130000
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "130000", "type", "avg")),
+//                5.69, now));
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "130000", "type", "max")),
+//                11.10, now));
+//
+//// 16 湖南 430000
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "430000", "type", "avg")),
+//                10.33, now));
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "430000", "type", "max")),
+//                17.09, now));
+//
+//// 17 蒙东 150000
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "150000", "type", "avg")),
+//                0.10, now));
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "150000", "type", "max")),
+//                0.10, now));
+//
+//// 18 甘肃 620000
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "620000", "type", "avg")),
+//                14.96, now));
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "620000", "type", "max")),
+//                34.56, now));
+//
+//// 19 安徽 340000
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "340000", "type", "avg")),
+//                6.51, now));
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "340000", "type", "max")),
+//                14.62, now));
+//
+//// 20 江苏 320000
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "320000", "type", "avg")),
+//                7.12, now));
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "320000", "type", "max")),
+//                15.85, now));
+//
+//// 21 青海 630000
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "630000", "type", "avg")),
+//                5.06, now));
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "630000", "type", "max")),
+//                13.17, now));
+//
+//// 22 江西 360000
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "360000", "type", "avg")),
+//                7.49, now));
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "360000", "type", "max")),
+//                15.60, now));
+//
+//// 23 天津 120000
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "120000", "type", "avg")),
+//                3.90, now));
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "120000", "type", "max")),
+//                8.31, now));
+//
+//// 24 宁夏 640000
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "640000", "type", "avg")),
+//                1.76, now));
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "640000", "type", "max")),
+//                6.25, now));
+//
+//// 25 上海 310000
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "310000", "type", "avg")),
+//                0.95, now));
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "310000", "type", "max")),
+//                3.25, now));
+//
+//// 26 福建 350000
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "350000", "type", "avg")),
+//                8.42, now));
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "350000", "type", "max")),
+//                12.88, now));
+//
+//// 27 黑龙江 230000
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "230000", "type", "avg")),
+//                3.44, now));
+//        futureList.add(asyncMockAndBuild("cpu_utilization",
+//                Arrays.asList(createLabels("province", "230000", "type", "max")),
+//                8.85, now));
+
+
+
 
         // model_total - 全网
         futureList.add(asyncMockAndBuild("model_total",
                 Arrays.asList(
-                        createLabels("province", "1", "category", "semantic", "active", "true"),
-                        createLabels("province", "1", "category", "multimodal", "active", "true"),
-                        createLabels("province", "1", "category", "visual", "active", "false")
-                ), 25, 2, 1, intervalMs));
-        // model_total - 江苏省
+                        createLabels("province", "1", "category", "semantic", "active", "true")
+                ), 17, now));
         futureList.add(asyncMockAndBuild("model_total",
                 Arrays.asList(
-                        createLabels("province", "320000", "category", "semantic", "active", "true"),
-                        createLabels("province", "320000", "category", "multimodal", "active", "true")
-                ), 5, 1, 1, intervalMs));
-        // model_business_app - 全网
+                        createLabels("province", "1", "category", "multimodal", "active", "true")
+                ), 9, now));
+        futureList.add(asyncMockAndBuild("model_total",
+                Arrays.asList(
+                        createLabels("province", "1", "category", "visual", "active", "true")
+                ), 3, now));
+
+
+        futureList.add(asyncMockAndBuild("model_invocation_total",
+                Arrays.asList(
+                        createLabels("province", "1")
+                ), 118616717, now));
+
+
+        futureList.add(asyncMockAndBuild("model_input_token_total",
+                Arrays.asList(
+                        createLabels("province", "1")
+                ),294404.5382, now));
+
+        futureList.add(asyncMockAndBuild("model_output_token_total",
+                Arrays.asList(
+                        createLabels("province", "1")
+                ), 42132.4228, now));
+
         futureList.add(asyncMockAndBuild("model_business_app",
                 Arrays.asList(
                         createLabels("province", "1")
-                ), 30, 3, 1, intervalMs));
-        // model_business_app - 江苏省
-        futureList.add(asyncMockAndBuild("model_business_app",
-                Arrays.asList(
-                        createLabels("province", "320000")
-                ), 6, 1, 1, intervalMs));
+                ), 2880931, now));
 
-        // 等待所有异步任务完成
         CompletableFuture.allOf(futureList.toArray(new CompletableFuture[0])).join();
+    }
+
+    /**
+     * 异步生成模拟数据并推送到VictoriaMetrics
+     * <p>
+     * 完整流程：
+     * <ol>
+     *   <li>根据标签组合和基准值生成模拟时序数据（metric + values + timestamps）</li>
+     *   <li>构造 PrometheusResultVO 并转换为 VictoriaMetrics JSON行格式</li>
+     *   <li>调用 victoriaMetricsRepository.pushJsonData() 推送数据</li>
+     * </ol>
+     *
+     * @param targetMetric      指标名称
+     * @param labelCombinations 标签组合列表
+     * @param baseValue         基准数值
+     * @return CompletableFuture&lt;Map&lt;String, Object&gt;&gt，包含 data（PrometheusResultVO）和 pushSuccess
+     */
+    private CompletableFuture<Map<String, Object>> asyncMockAndBuild(String targetMetric,
+                                                                     List<Map<String, String>> labelCombinations,
+                                                                     double baseValue, long now) {
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                List<Map<String, Object>> resultList = new ArrayList<>();
+
+
+                for (Map<String, String> baseLabels : labelCombinations) {
+                    Map<String, Object> metricItem = new HashMap<>();
+
+                    // 构造 metric 标签集
+                    Map<String, Object> metricMap = new HashMap<>(baseLabels);
+                    metricMap.put("__name__", targetMetric);
+                    metricItem.put("metric", metricMap);
+
+                    // ====================== 只生成 1 条数据 =====================
+                    // 单值数组
+                    double[] values = new double[]{baseValue};
+                    long[] timestamps = new long[]{now};
+
+                    metricItem.put("values", values);
+                    metricItem.put("timestamps", timestamps);
+                    resultList.add(metricItem);
+                }
+
+                // 构造返回对象
+                PrometheusResultVO resultVO = new PrometheusResultVO();
+                resultVO.setStatus("success");
+                resultVO.setResultType("matrix");
+                resultVO.setResult(resultList);
+
+                // 推送
+                String jsonLines = prometheusService.convertToVictoriaMetricsJson(resultVO);
+                boolean pushSuccess = false;
+                if (jsonLines != null && !jsonLines.trim().isEmpty()) {
+                    log.info("推送模拟指标到VictoriaMetrics, metric={}, seriesCount={}", targetMetric, resultList.size());
+                    pushSuccess = victoriaMetricsRepository.pushJsonData(jsonLines);
+                }
+
+                Map<String, Object> result = new HashMap<>();
+                result.put("data", resultVO);
+                result.put("pushSuccess", pushSuccess);
+                return result;
+
+            } catch (Exception e) {
+                log.error("指标[{}]模拟数据生成推送异常", targetMetric, e);
+                return null;
+            }
+        }, collectPool);
     }
 }
