@@ -277,16 +277,85 @@ public class PrometheusController {
      * <p>
      * 单个指标查询失败不影响其他指标，无省份标签的结果行会被跳过。
      *
-     * @param request 请求参数，包含 metricNames（必填）、region（必填）、time（可选）、variables（可选）
+     * @param request 请求参数，包含 metricNames（必填）、region（必填）、time（可选）
      * @return 按省份分组的指标数据列表，每个省份对象包含 provinceCode、provinceName、metrics 列表
      */
     @PostMapping("/provinceMetrics")
     public Response<List<ProvinceMetricResultVO>> provinceMetrics(
             @RequestBody ProvinceMetricsRequestVO request) {
+        // 参数校验
+        if (request.getMetricNames() == null || request.getMetricNames().isEmpty()) {
+            return Response.fail("metricNames不能为空");
+        }
+        if (StringUtils.isBlank(request.getRegion())) {
+            return Response.fail("region不能为空");
+        }
 
         List<ProvinceMetricResultVO> result = prometheusService.queryMetricsByProvinceGrouped(
                 request.getMetricNames(), request.getRegion(),
                 request.getTime());
+        return Response.success(result);
+    }
+
+    /**
+     * 多指标省份区间查询
+     * <p>
+     * 与 /provinceMetrics 类似，但使用区间查询（range query）获取一段时间内的采样序列。
+     * 支持预设时间范围（近7天/近1月/近半年）和自定义时间范围。
+     * <p>
+     * 返回每个省份下各指标的完整时间序列数据（values + timestamps 数组）。
+     *
+     * @param request 请求参数，包含 metricNames、region、rangeType、step，自定义时需传 start/end
+     * @return 按省份分组的区间指标数据列表
+     */
+    @PostMapping("/provinceRangeMetrics")
+    public Response<List<ProvinceRangeMetricsResultVO>> provinceRangeMetrics(
+            @RequestBody ProvinceRangeMetricsRequestVO request) {
+        // 参数校验
+        if (request.getMetricNames() == null || request.getMetricNames().isEmpty()) {
+            return Response.fail("metricNames不能为空");
+        }
+        if (StringUtils.isBlank(request.getRegion())) {
+            return Response.fail("region不能为空");
+        }
+        if (StringUtils.isBlank(request.getRangeType())) {
+            return Response.fail("rangeType不能为空");
+        }
+        if (StringUtils.isBlank(request.getStep())) {
+            return Response.fail("step不能为空");
+        }
+
+        // 计算时间范围
+        String start;
+        String end;
+        long now = System.currentTimeMillis() / 1000;
+
+        switch (request.getRangeType()) {
+            case "7d":
+                start = String.valueOf(now - 7 * 24 * 3600);
+                end = String.valueOf(now);
+                break;
+            case "1m":
+                start = String.valueOf(now - 30 * 24 * 3600);
+                end = String.valueOf(now);
+                break;
+            case "6m":
+                start = String.valueOf(now - 180 * 24 * 3600);
+                end = String.valueOf(now);
+                break;
+            case "custom":
+                if (StringUtils.isBlank(request.getStart()) || StringUtils.isBlank(request.getEnd())) {
+                    return Response.fail("自定义时间范围时 start 和 end 不能为空");
+                }
+                start = request.getStart();
+                end = request.getEnd();
+                break;
+            default:
+                return Response.fail("不支持的 rangeType: " + request.getRangeType() + "，支持 7d/1m/6m/custom");
+        }
+
+        List<ProvinceRangeMetricsResultVO> result = prometheusService.queryRangeMetricsByProvinceGrouped(
+                request.getMetricNames(), request.getRegion(), start, end, request.getStep());
         return Response.success(result);
     }
 }
