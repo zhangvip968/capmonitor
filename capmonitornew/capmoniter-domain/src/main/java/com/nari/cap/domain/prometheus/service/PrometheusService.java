@@ -466,27 +466,54 @@ public class PrometheusService {
      * @param variables  变量映射，key为占位符名称（不含$），value为替换值
      * @return 替换后的PromQL语句；variables为空时返回原始promql
      */
+    /**
+     * 替换PromQL中的变量占位符，并自动清理未解析的变量
+     * <p>
+     * 支持两种占位符格式：{@code $key} 和 {@code ${key}}。
+     * 替换完成后，若仍有未解析的变量残留（调用方未提供对应值），
+     * 则自动移除包含该变量的标签过滤器（如 {@code province="$province"}），
+     * 避免将字面量 {@code "$province"} 发送给 VM 导致查无数据。
+     *
+     * @param promql    原始PromQL语句
+     * @param variables 变量映射，key为变量名，value为替换值
+     * @return 替换并清理后的PromQL语句
+     */
     public String resolvePromqlVariables(String promql, Map<String, String> variables) {
         if (promql == null || promql.trim().isEmpty()) {
             return promql;
         }
-        if (variables == null || variables.isEmpty()) {
-            return promql;
-        }
 
         String resolved = promql;
-        for (Map.Entry<String, String> entry : variables.entrySet()) {
-            String key = entry.getKey();
-            String value = entry.getValue();
-            if (key == null || key.trim().isEmpty()) {
-                continue;
+
+        // 1. 替换已提供的变量
+        if (variables != null && !variables.isEmpty()) {
+            for (Map.Entry<String, String> entry : variables.entrySet()) {
+                String key = entry.getKey();
+                String value = entry.getValue();
+                if (key == null || key.trim().isEmpty()) {
+                    continue;
+                }
+                // 优先替换 ${key} 格式（带花括号的显式格式）
+                resolved = resolved.replace("${" + key + "}", value != null ? value : "");
+                // 再替换 $key 格式（不带花括号的隐式格式，匹配$后跟变量名直到非单词字符边界）
+                // 使用正则确保只替换完整的变量名，避免 $host 替换掉 $host_name 中的前缀
+                resolved = resolved.replaceAll("\\$" + key + "(?![a-zA-Z0-9_])", value != null ? value.replace("$", "\\$") : "");
             }
-            // 优先替换 ${key} 格式（带花括号的显式格式）
-            resolved = resolved.replace("${" + key + "}", value != null ? value : "");
-            // 再替换 $key 格式（不带花括号的隐式格式，匹配$后跟变量名直到非单词字符边界）
-            // 使用正则确保只替换完整的变量名，避免 $host 替换掉 $host_name 中的前缀
-            resolved = resolved.replaceAll("\\$" + key + "(?![a-zA-Z0-9_])", value != null ? value.replace("$", "\\$") : "");
         }
+
+        // 2. 清理未解析的变量：移除值中包含 $variable 占位符的标签过滤器
+        //    如 province="$province" 或 label="...${var}..." 整体移除，避免字面量查询
+        //    匹配 key="...$var..." 格式（含逗号分隔符）
+        resolved = resolved.replaceAll("\\w+=\"[^\"]*\\$[a-zA-Z_][^\"]*\"\\s*,?\\s*", "");
+        //    匹配 ,key="...$var..." 格式（前面的逗号也要去掉）
+        resolved = resolved.replaceAll(",\\s*\\w+=\"[^\"]*\\$[a-zA-Z_][^\"]*\"", "");
+
+        // 3. 清理花括号中的残留分隔符
+        resolved = resolved.replaceAll("\\{\\s*,", "{");
+        resolved = resolved.replaceAll(",\\s*\\}", "}");
+        //    若花括号内为空则移除整个花括号
+        resolved = resolved.replaceAll("\\{\\s*\\}", "");
+
         return resolved;
     }
 
@@ -1003,6 +1030,8 @@ public class PrometheusService {
             try {
                 // 1. 替换PromQL变量
                 String resolvedPromql = resolvePromqlVariables(entity.getPromql(), variables);
+                log.info("Resolved PromQL for provinceMetrics, metricName={}, original={}, resolved={}",
+                        entity.getMetricName(), entity.getPromql(), resolvedPromql);
 
                 // 2. 查询VictoriaMetrics
                 PrometheusQueryVO queryVO = PrometheusQueryVO.builder()

@@ -72,7 +72,7 @@ public class PrometheusRepository implements IPrometheusRepository {
      */
     @Override
     public PrometheusResultVO query(PrometheusQueryVO queryVO) {
-        return doInstantQuery(prometheusBaseUrl, QUERY_API, queryVO, null);
+        return doInstantQuery(prometheusBaseUrl, QUERY_API, queryVO, null, false);
     }
 
     /**
@@ -85,7 +85,7 @@ public class PrometheusRepository implements IPrometheusRepository {
      */
     @Override
     public PrometheusResultVO queryRange(PrometheusRangeQueryVO rangeQueryVO) {
-        return doRangeQuery(prometheusBaseUrl, QUERY_RANGE_API, rangeQueryVO, null);
+        return doRangeQuery(prometheusBaseUrl, QUERY_RANGE_API, rangeQueryVO, null, false);
     }
 
     /**
@@ -100,7 +100,7 @@ public class PrometheusRepository implements IPrometheusRepository {
     @Override
     public PrometheusResultVO queryVictoriaMetrics(PrometheusQueryVO queryVO) {
         return doInstantQuery(resolveVictoriaMetricsBaseUrl(), METRICS_QUERY_API, queryVO,
-                resolveAuth(victoriaMetricsUsername, victoriaMetricsPassword));
+                resolveAuth(victoriaMetricsUsername, victoriaMetricsPassword), true);
     }
 
     /**
@@ -115,7 +115,7 @@ public class PrometheusRepository implements IPrometheusRepository {
     @Override
     public PrometheusResultVO queryRangeVictoriaMetrics(PrometheusRangeQueryVO rangeQueryVO) {
         return doRangeQuery(resolveVictoriaMetricsBaseUrl(), METRICS_RANGE_API, rangeQueryVO,
-                resolveAuth(victoriaMetricsUsername, victoriaMetricsPassword));
+                resolveAuth(victoriaMetricsUsername, victoriaMetricsPassword), true);
     }
 
     /**
@@ -129,17 +129,23 @@ public class PrometheusRepository implements IPrometheusRepository {
      * @param auth    Basic Auth认证信息数组 [username, password]，为null则不发送认证头
      * @return 查询结果
      */
-    private PrometheusResultVO doInstantQuery(String baseUrl, String queryApi, PrometheusQueryVO queryVO, String[] auth) {
+    private PrometheusResultVO doInstantQuery(String baseUrl, String queryApi, PrometheusQueryVO queryVO, String[] auth, boolean isVictoriaMetrics) {
         // 组装查询参数：query是必需的，time是可选的
         StringBuilder queryString = new StringBuilder("query=").append(urlEncode(queryVO.getQuery()));
         if (queryVO.getTime() != null && !queryVO.getTime().trim().isEmpty()) {
             queryString.append("&time=").append(urlEncode(queryVO.getTime()));
         }
+        if (queryVO.getStep() != null && !queryVO.getStep().trim().isEmpty()) {
+            queryString.append("&step=").append(urlEncode(queryVO.getStep()));
+        }
         // 使用HttpUtil发送表单POST请求（带认证或无认证）
-        String requestUrl = HttpUtil.buildRequestUrl(baseUrl, queryApi, null);
+        String requestUrl = HttpUtil.buildRequestUrl(baseUrl, queryApi, isVictoriaMetrics ? null : queryString.toString());
+        String body = !isVictoriaMetrics ? null : queryString.toString();
+        log.info("VM instant query request, url={}, body={}, hasAuth={}", requestUrl, body, auth != null);
         JSONObject response = auth != null
-                ? HttpUtil.doPostForm(requestUrl, queryString.toString(), auth[0], auth[1])
-                : HttpUtil.doPostForm(requestUrl, queryString.toString());
+                ? HttpUtil.doPostForm(requestUrl, body, auth[0], auth[1])
+                : HttpUtil.doPostForm(requestUrl, body);
+        log.info("VM instant query raw response, url={}, body={}", requestUrl, response.toJSONString());
         // 验证Prometheus响应状态
         validateResponseStatus(response);
         return buildPrometheusResult(response);
@@ -156,17 +162,17 @@ public class PrometheusRepository implements IPrometheusRepository {
      * @param auth          Basic Auth认证信息数组 [username, password]，为null则不发送认证头
      * @return 查询结果
      */
-    private PrometheusResultVO doRangeQuery(String baseUrl, String queryApi, PrometheusRangeQueryVO rangeQueryVO, String[] auth) {
+    private PrometheusResultVO doRangeQuery(String baseUrl, String queryApi, PrometheusRangeQueryVO rangeQueryVO, String[] auth, boolean isVictoriaMetrics) {
         // 组装区间查询参数
         String queryString = "query=" + urlEncode(rangeQueryVO.getQuery())
                 + "&start=" + urlEncode(rangeQueryVO.getStart())
                 + "&end=" + urlEncode(rangeQueryVO.getEnd())
                 + "&step=" + urlEncode(rangeQueryVO.getStep());
         // 使用HttpUtil发送表单POST请求（带认证或无认证）
-        String requestUrl = HttpUtil.buildRequestUrl(baseUrl, queryApi, null);
+        String requestUrl = HttpUtil.buildRequestUrl(baseUrl, queryApi, isVictoriaMetrics ? null : queryString.toString());
         JSONObject response = auth != null
-                ? HttpUtil.doPostForm(requestUrl, queryString, auth[0], auth[1])
-                : HttpUtil.doPostForm(requestUrl, queryString);
+                ? HttpUtil.doPostForm(requestUrl, !isVictoriaMetrics ? null : queryString.toString(), auth[0], auth[1])
+                : HttpUtil.doPostForm(requestUrl, !isVictoriaMetrics ? null : queryString.toString());
         // 验证Prometheus响应状态
         validateResponseStatus(response);
         return buildPrometheusResult(response);

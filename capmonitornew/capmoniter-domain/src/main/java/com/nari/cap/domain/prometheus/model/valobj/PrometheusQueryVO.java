@@ -19,4 +19,6 @@ public class PrometheusQueryVO {
 
     private String time;
 
+    private String step;
+
 }
