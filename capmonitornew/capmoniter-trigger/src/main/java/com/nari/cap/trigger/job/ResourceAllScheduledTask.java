@@ -18,7 +18,7 @@ public class ResourceAllScheduledTask {
 
 
     //ai_card_power_utilization、ai_card_time_power_utilization、ai_card_memory_utilization、cpu_utilization、memory_utilization
-    @Scheduled(cron = "0/1 0/1 * * * ?") // 每1小时执行
+    @Scheduled(cron = "0 0 */1 * * ?") // 每1小时执行
     public void collectModelAndBusinessInfo() {
         if (isTestData) {
             metricsCollectService.mockAllProvincesRealMetrics();
