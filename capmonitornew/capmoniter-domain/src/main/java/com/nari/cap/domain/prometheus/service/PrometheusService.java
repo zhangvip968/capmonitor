@@ -15,6 +15,7 @@ import com.nari.cap.domain.prometheus.model.valobj.PrometheusRangeQueryVO;
 import com.nari.cap.domain.prometheus.model.valobj.PrometheusResultVO;
 import com.nari.cap.domain.prometheus.model.valobj.ProvinceMetricDataVO;
 import com.nari.cap.domain.prometheus.model.valobj.ProvinceMetricResultVO;
+import com.nari.cap.domain.prometheus.model.valobj.ProvinceMetricsQueryVO;
 import com.nari.cap.types.common.DashboardConstant;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -441,29 +442,29 @@ public class PrometheusService {
     // ==================== 公共转换方法 ====================
 
     /**
-     * 替换PromQL中的变量占位符，并对空值变量移除对应的标签匹配器
+     * 替换PromQL中的变量占位符
      * <p>
-     * 处理分两步：
-     * <ol>
-     *   <li><b>空值变量</b>：从 PromQL 中移除包含该变量的整个标签匹配器
-     *     <ul>
-     *       <li>例如 cluster 为空时，将 {@code cluster=~"$cluster"} 整体移除</li>
-     *       <li>处理完所有空值变量后，清理残余的逗号和空花括号</li>
-     *     </ul>
-     *   </li>
-     *   <li><b>非空值变量</b>：将 {@code ${key}} 和 {@code $key} 替换为实际值</li>
-     * </ol>
+     * PromQL模板中可能包含类似 $cluster、$host_name 的变量占位符，
+     * 此方法根据前端传入的参数映射，将占位符替换为实际值。
      * <p>
-     * 清理示例：
+     * 替换规则：
+     * <ul>
+     *   <li>遍历 variables 映射表，将 PromQL 中所有出现的 ${key} 和 $key 格式替换为对应值</li>
+     *   <li>例如 variables={"cluster":"prod-cluster","host_name":"node1"} 时，
+     *       PromQL 中的 $cluster → prod-cluster，$host_name → node1</li>
+     *   <li>variables 为空或null时，返回原始promql不做替换</li>
+     * </ul>
+     * <p>
+     * 典型使用场景：
      * <pre>
-     *   原始: metric{cluster=~"$cluster", host=~"$host"}
-     *   cluster="" → 移除 cluster=~"$cluster" → metric{, host=~"$host"} → metric{host=~"$host"}
-     *   cluster="" && host="" → metric{} → metric
+     *   原始promql: isolate_container_request_gpu_utilization{node=~"$host_name",prometheus_from=~"$cluster"}
+     *   variables: {"host_name":"node1|node2", "cluster":"cluster-a"}
+     *   替换结果: isolate_container_request_gpu_utilization{node=~"node1|node2",prometheus_from=~"cluster-a"}
      * </pre>
      *
      * @param promql     原始PromQL语句，可能包含 $xxx 或 ${xxx} 格式的占位符
-     * @param variables  变量映射，key为占位符名称（不含$），value为替换值；value为空字符串或null时移除对应标签匹配器
-     * @return 替换后的PromQL语句
+     * @param variables  变量映射，key为占位符名称（不含$），value为替换值
+     * @return 替换后的PromQL语句；variables为空时返回原始promql
      */
     public String resolvePromqlVariables(String promql, Map<String, String> variables) {
         if (promql == null || promql.trim().isEmpty()) {
@@ -474,48 +475,17 @@ public class PrometheusService {
         }
 
         String resolved = promql;
-
-        // Step 1: 对空值变量，移除包含该变量的标签匹配器（不带逗号，后续统一清理）
         for (Map.Entry<String, String> entry : variables.entrySet()) {
             String key = entry.getKey();
             String value = entry.getValue();
             if (key == null || key.trim().isEmpty()) {
                 continue;
             }
-            if (value == null || value.trim().isEmpty()) {
-                // 空值 → 只移除标签匹配器本体，不触碰逗号
-                // 匹配: 标签名 + 操作符 + "$var"或"${var}"
-                String varPattern = "\\$\\{?" + java.util.regex.Pattern.quote(key) + "\\}?";
-                String labelMatcher = "[a-zA-Z_]\\w*\\s*(=~|!=|!~|=)\\s*\"" + varPattern + "\"";
-                resolved = resolved.replaceAll(labelMatcher, "");
-            }
-        }
-
-        // Step 2: 清理空值移除后残余的花括号语法
-        // 双逗号合并: ,, → ,
-        resolved = resolved.replaceAll(",\\s*,\\s*", ", ");
-        // {, → {  （逗号在开头）
-        resolved = resolved.replaceAll("\\{\\s*,\\s*", "{");
-        // ,} → }  （逗号在结尾）
-        resolved = resolved.replaceAll(",\\s*\\}", "}");
-        // 空花括号 → 移除整对 {}
-        resolved = resolved.replaceAll("\\{\\s*\\}", "");
-
-        // Step 3: 对非空值变量，执行正常替换
-        for (Map.Entry<String, String> entry : variables.entrySet()) {
-            String key = entry.getKey();
-            String value = entry.getValue();
-            if (key == null || key.trim().isEmpty()) {
-                continue;
-            }
-            if (value == null || value.trim().isEmpty()) {
-                continue; // 空值已在 Step 1 处理
-            }
-            // 替换 ${key} 格式（带花括号）
-            resolved = resolved.replace("${" + key + "}", value);
-            // 替换 $key 格式（不带花括号，匹配到非单词字符边界）
-            resolved = resolved.replaceAll("\\$" + java.util.regex.Pattern.quote(key) + "(?![a-zA-Z0-9_])",
-                    java.util.regex.Matcher.quoteReplacement(value));
+            // 优先替换 ${key} 格式（带花括号的显式格式）
+            resolved = resolved.replace("${" + key + "}", value != null ? value : "");
+            // 再替换 $key 格式（不带花括号的隐式格式，匹配$后跟变量名直到非单词字符边界）
+            // 使用正则确保只替换完整的变量名，避免 $host 替换掉 $host_name 中的前缀
+            resolved = resolved.replaceAll("\\$" + key + "(?![a-zA-Z0-9_])", value != null ? value.replace("$", "\\$") : "");
         }
         return resolved;
     }
@@ -907,49 +877,17 @@ public class PrometheusService {
         }
     }
 
-    /**
-     * 根据多个指标名查询 VictoriaMetrics 并按省份聚合返回
-     * <p>
-     * 完整流程：
-     * <ol>
-     *   <li>遍历 metricNames，从 prom_metric_lib 表匹配每个指标的 PromQL 配置</li>
-     *   <li>使用 {@link #asyncQueryVictoriaMetricsAndTransform} 多线程并发查询 VictoriaMetrics</li>
-     *   <li>等待所有任务完成，过滤失败任务</li>
-     *   <li>遍历每个指标的结果行，按省份（province 标签）分组聚合</li>
-     *   <li>通过 prom_region 表将 provinceCode 解析为 provinceName</li>
-     *   <li>组装 List&lt;ProvinceMetricResultVO&gt; 返回</li>
-     * </ol>
-     * <p>
-     * 错误处理：
-     * <ul>
-     *   <li>某指标在 DB 中未配置 → warn 日志，跳过</li>
-     *   <li>某指标 VM 查询失败/无数据 → warn 日志，不影响其他指标</li>
-     *   <li>某结果行缺少 province 标签 → 该行跳过</li>
-     *   <li>provinceCode 在 prom_region 中未找到 → 用 provinceCode 作为 provinceName</li>
-     * </ul>
-     *
-     * @param metricNames 指标英文名称列表
-     * @param region      网省编码
-     * @param time        查询时间戳（可选）
-     * @param variables   PromQL变量映射（可选）
-     * @return 按省份分组的指标数据列表
-     */
     public List<ProvinceMetricResultVO> queryMetricsByProvinceGrouped(
-            List<String> metricNames, String region, String time, Map<String, String> variables) {
-
-        if (metricNames == null || metricNames.isEmpty()) {
-            return Collections.emptyList();
-        }
+            List<ProvinceMetricsQueryVO> queryVOList, String region, String time) {
 
         // Step 1: 从DB匹配每个指标的配置
         List<PromMetricLibEntity> entities = new ArrayList<>();
-        for (String metricName : metricNames) {
+        for (ProvinceMetricsQueryVO provinceMetricsQueryVO : queryVOList) {
+            String metricName = provinceMetricsQueryVO.getMetricName();
+            Map<String, String> variables = provinceMetricsQueryVO.getVariables();
             PromMetricLibEntity entity = promMetricLibRepository.queryByRegionAndMetricName(region, metricName);
-            if (entity != null) {
-                entities.add(entity);
-            } else {
-                log.warn("Metric config not found, metricName={}, region={}", metricName, region);
-            }
+            entity.setVariables(variables);
+            entities.add(entity);
         }
         if (entities.isEmpty()) {
             log.warn("No metric config found for any of the requested metrics, region={}", region);
@@ -958,8 +896,9 @@ public class PrometheusService {
 
         // Step 2: 多线程并发查询 VictoriaMetrics
         List<CompletableFuture<MetricQueryTaskResult>> futureList = new ArrayList<>();
+        List<MetricQueryTaskResult> resultList = new ArrayList<>();
         for (PromMetricLibEntity entity : entities) {
-            futureList.add(asyncQueryVictoriaMetricsAndTransform(entity, time, variables));
+            futureList.add(asyncQueryVictoriaMetricsAndTransform(entity, time, entity.getVariables()));
         }
 
         // Step 3: 等待全部完成，过滤成功结果

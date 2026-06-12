@@ -92,4 +92,6 @@ public class PromMetricLibEntity {
      *      → 替换后 __name__="HQ_MEM_SWAP"
      */
     private String hqMetricCode;
+
+    private Map<String, String> variables;
 }

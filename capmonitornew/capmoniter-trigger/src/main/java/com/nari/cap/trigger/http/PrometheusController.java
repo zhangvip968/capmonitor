@@ -283,17 +283,10 @@ public class PrometheusController {
     @PostMapping("/provinceMetrics")
     public Response<List<ProvinceMetricResultVO>> provinceMetrics(
             @RequestBody ProvinceMetricsRequestVO request) {
-        // 参数校验
-        if (request.getMetricNames() == null || request.getMetricNames().isEmpty()) {
-            return Response.fail("metricNames不能为空");
-        }
-        if (StringUtils.isBlank(request.getRegion())) {
-            return Response.fail("region不能为空");
-        }
 
         List<ProvinceMetricResultVO> result = prometheusService.queryMetricsByProvinceGrouped(
                 request.getMetricNames(), request.getRegion(),
-                request.getTime(), request.getVariables());
+                request.getTime());
         return Response.success(result);
     }
 }
