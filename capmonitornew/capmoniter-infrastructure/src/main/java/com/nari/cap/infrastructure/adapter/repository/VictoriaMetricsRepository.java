@@ -49,7 +49,7 @@ public class VictoriaMetricsRepository implements IVictoriaMetricsRepository {
     private String importApiPath;
 
     /** VictoriaMetrics服务基础URL，通过配置项 victoriametrics.base-url 设置 */
-    @Value("${victoriametrics.base-url:http://10.149.157.101:8427}")
+    @Value("${victoriametrics.base-url:http://10.149.157.101:58427}")
     private String victoriaMetricsBaseUrl;
 
     /** Basic Auth用户名，通过配置项 victoriametrics.username 设置，用于HTTP Basic Authentication认证 */
