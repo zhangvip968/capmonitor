@@ -15,7 +15,7 @@ public class ModelInvocationScheduledTask {
     @Value("${capmonitor.env:false}")
     private boolean isEnv;
     //computing_power_total、computing_power_allocated_total、server_total、ai_card_total
-    @Scheduled(cron = "0 */5 * * * ?") // 每5分钟执行
+    @Scheduled(cron = "0 0 */1 * * ?") // 每1小时执行
     public void collectInvocationMetrics() {
         if (isEnv) {
             metricsCollectService.collectModelInvocationMetrics();

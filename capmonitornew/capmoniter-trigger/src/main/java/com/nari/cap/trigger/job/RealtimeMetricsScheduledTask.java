@@ -16,7 +16,7 @@ public class RealtimeMetricsScheduledTask {
     private boolean isEnv;
 
     //model_invocation_total、model_invocation_failed_total、model_input_token_total、model_output_token_total、model_prefix_cache_token_total
-    @Scheduled(cron = "0 */1 * * * ?") // 每1分钟执行
+    @Scheduled(cron = "0 0 */1 * * ?") // 每1小时执行
     public void collectRealtimeMetrics() {
         if (isEnv) {
             metricsCollectService.collectRealtimeUtilizationMetrics();

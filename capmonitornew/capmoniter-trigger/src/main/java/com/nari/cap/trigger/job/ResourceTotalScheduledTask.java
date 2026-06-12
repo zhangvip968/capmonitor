@@ -16,7 +16,7 @@ public class ResourceTotalScheduledTask {
     private boolean isEnv;
 
     //model_total、model_business_app
-    @Scheduled(cron = "0 */15 * * * ?") // 每15分钟执行
+    @Scheduled(cron = "0 0 */1 * * ?") // 每1小时执行
     public void collectResourceTotal() {
         if (isEnv) {
             metricsCollectService.collectResourceTotalMetrics();
