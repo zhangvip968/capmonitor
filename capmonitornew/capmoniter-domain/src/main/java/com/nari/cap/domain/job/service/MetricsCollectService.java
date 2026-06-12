@@ -401,7 +401,7 @@ public class MetricsCollectService {
      * 等同于调用 {@link #mockAllProvincesRealMetrics(boolean)} 传入 true
      */
     public void mockAllProvincesRealMetrics() {
-        mockAllProvincesRealMetrics(true);
+        mockAllProvincesRealMetrics(false);
     }
 
     /**
