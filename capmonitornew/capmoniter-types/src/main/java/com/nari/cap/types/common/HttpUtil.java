@@ -171,11 +171,24 @@ public class HttpUtil {
     // ===================== 【业务快捷方法 - 表单POST / JSON POST】 =====================
 
     /**
-     * 表单POST（application/x-www-form-urlencoded）返回JSONObject
+     * 表单POST（application/x-www-form-urlencoded）返回JSONObject，无认证
      */
     public static JSONObject doPostForm(String requestUrl, String requestBody) {
+        return doPostForm(requestUrl, requestBody, null, null);
+    }
+
+    /**
+     * 表单POST（application/x-www-form-urlencoded）返回JSONObject，支持Basic Auth
+     *
+     * @param requestUrl  请求地址
+     * @param requestBody 请求体
+     * @param username    Basic Auth用户名（可为null，表示不发送认证头）
+     * @param password    Basic Auth密码（可为null）
+     * @return 解析后的JSONObject
+     */
+    public static JSONObject doPostForm(String requestUrl, String requestBody, String username, String password) {
         return executeRequest("POST", requestUrl, requestBody,
-                "application/x-www-form-urlencoded; charset=UTF-8", null, null);
+                "application/x-www-form-urlencoded; charset=UTF-8", username, password);
     }
 
     /**
