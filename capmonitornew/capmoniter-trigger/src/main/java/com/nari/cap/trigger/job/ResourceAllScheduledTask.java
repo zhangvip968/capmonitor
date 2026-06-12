@@ -13,12 +13,15 @@ public class ResourceAllScheduledTask {
     @Resource
     private MetricsCollectService metricsCollectService;
 
-    @Value("${capmonitor.env:false}")
-    private boolean isEnv;
+    @Value("${capmonitor.testData:true}")
+    private boolean isTestData;
 
 
     //ai_card_power_utilization、ai_card_time_power_utilization、ai_card_memory_utilization、cpu_utilization、memory_utilization
     @Scheduled(cron = "0 0 */1 * * ?") // 每1小时执行
     public void collectModelAndBusinessInfo() {
+        if (isTestData) {
+            metricsCollectService.mockAllProvincesRealMetrics();
+        }
     }
 }

@@ -8,6 +8,7 @@ import com.nari.cap.domain.metric.service.PromRegionService;
 import com.nari.cap.domain.prometheus.adapter.repository.IPrometheusRepository;
 import com.nari.cap.domain.prometheus.adapter.repository.IVictoriaMetricsRepository;
 import com.nari.cap.domain.prometheus.adapter.repository.IVmAgentSender;
+import com.nari.cap.domain.prometheus.PrometheusRemoteWriterService;
 import com.nari.cap.domain.prometheus.model.entity.PromMetricLibEntity;
 import com.nari.cap.domain.prometheus.model.valobj.PrometheusQueryVO;
 import com.nari.cap.domain.prometheus.model.valobj.PrometheusResultVO;
@@ -51,6 +52,9 @@ public class MetricsCollectService {
 
     @Resource
     private IVictoriaMetricsRepository victoriaMetricsRepository;
+
+    @Resource
+    private PrometheusRemoteWriterService prometheusRemoteWriterService;
 
     // 统一时间戳，同批次指标使用同一时间
     private long getCurrentTs() {
@@ -168,22 +172,64 @@ public class MetricsCollectService {
     }
 
     /**
-     * 异步生成模拟数据并推送到VictoriaMetrics
+     * 生成模拟指标数据（纯数据生成，不推送）
      * <p>
-     * 完整流程：
-     * <ol>
-     *   <li>根据标签组合和基准值生成模拟时序数据（metric + values + timestamps）</li>
-     *   <li>构造 PrometheusResultVO 并转换为 VictoriaMetrics JSON行格式</li>
-     *   <li>调用 victoriaMetricsRepository.pushJsonData() 推送数据</li>
-     * </ol>
+     * 核心复用方法：供 VictoriaMetrics 推送和 Prometheus Remote Write 推送共用，
+     * 只负责构建 PrometheusResultVO，不关心推送目标。
      *
      * @param targetMetric      指标名称
      * @param labelCombinations 标签组合列表
      * @param baseValue         基准数值
-     * @param variance          波动范围
+     * @param variance          波动范围（0=原值模式，>0=波动模式）
      * @param pointCount        数据点数量
      * @param intervalMs        数据点间隔（毫秒）
-     * @return CompletableFuture&lt;Map&lt;String, Object&gt;&gt;，包含 data（PrometheusResultVO）和 pushSuccess
+     * @return 包含 metric/values/timestamps 的 PrometheusResultVO
+     */
+    private PrometheusResultVO buildMockResultVO(String targetMetric,
+                                                  List<Map<String, String>> labelCombinations,
+                                                  double baseValue, double variance,
+                                                  int pointCount, long intervalMs) {
+        List<Map<String, Object>> resultList = new ArrayList<>();
+        long now = System.currentTimeMillis();
+
+        for (Map<String, String> baseLabels : labelCombinations) {
+            Map<String, Object> metricItem = new HashMap<>();
+            // 构造 metric 标签集，包含 __name__
+            Map<String, Object> metricMap = new HashMap<>(baseLabels);
+            metricMap.put("__name__", targetMetric);
+            metricItem.put("metric", metricMap);
+
+            // 生成 values 和 timestamps 数组
+            double[] values = new double[pointCount];
+            long[] timestamps = new long[pointCount];
+            for (int i = 0; i < pointCount; i++) {
+                double value;
+                if (variance == 0) {
+                    value = baseValue;
+                } else {
+                    double randomFactor = Math.random() * 2 - 1;
+                    double trendFactor = Math.sin(i * 0.7 + Math.random()) * 0.15;
+                    value = baseValue + variance * randomFactor + baseValue * trendFactor;
+                }
+                values[i] = Math.max(0, Math.round(value * 100.0) / 100.0);
+                timestamps[i] = now - (pointCount - 1 - i) * intervalMs;
+            }
+            metricItem.put("values", values);
+            metricItem.put("timestamps", timestamps);
+            resultList.add(metricItem);
+        }
+
+        PrometheusResultVO resultVO = new PrometheusResultVO();
+        resultVO.setStatus("success");
+        resultVO.setResultType("matrix");
+        resultVO.setResult(resultList);
+        return resultVO;
+    }
+
+    /**
+     * 异步生成模拟数据并推送到VictoriaMetrics
+     * <p>
+     * 复用 {@link #buildMockResultVO} 生成数据，推送到 VictoriaMetrics JSON行格式端点。
      */
     private CompletableFuture<Map<String, Object>> asyncMockAndBuild(String targetMetric,
                                                                      List<Map<String, String>> labelCombinations,
@@ -191,46 +237,14 @@ public class MetricsCollectService {
                                                                      int pointCount, long intervalMs) {
         return CompletableFuture.supplyAsync(() -> {
             try {
-                List<Map<String, Object>> resultList = new ArrayList<>();
-                long now = System.currentTimeMillis();
-
-                for (Map<String, String> baseLabels : labelCombinations) {
-                    Map<String, Object> metricItem = new HashMap<>();
-
-                    // 构造 metric 标签集，包含 __name__
-                    Map<String, Object> metricMap = new HashMap<>(baseLabels);
-                    metricMap.put("__name__", targetMetric);
-                    metricItem.put("metric", metricMap);
-
-                    // 生成 values 和 timestamps 数组
-                    double[] values = new double[pointCount];
-                    long[] timestamps = new long[pointCount];
-
-                    for (int i = 0; i < pointCount; i++) {
-                        // 数值变化：随机波动 + 正弦趋势，确保每个点数值不同
-                        double randomFactor = Math.random() * 2 - 1;
-                        double trendFactor = Math.sin(i * 0.7 + Math.random()) * 0.15;
-                        double value = baseValue + variance * randomFactor + baseValue * trendFactor;
-                        values[i] = Math.max(0, Math.round(value * 100.0) / 100.0);
-                        timestamps[i] = now - (pointCount - 1 - i) * intervalMs;
-                    }
-
-                    metricItem.put("values", values);
-                    metricItem.put("timestamps", timestamps);
-                    resultList.add(metricItem);
-                }
-
-                // 构造 PrometheusResultVO
-                PrometheusResultVO resultVO = new PrometheusResultVO();
-                resultVO.setStatus("success");
-                resultVO.setResultType("matrix");
-                resultVO.setResult(resultList);
+                // 复用公共数据生成方法
+                PrometheusResultVO resultVO = buildMockResultVO(targetMetric, labelCombinations, baseValue, variance, pointCount, intervalMs);
 
                 // 转换为 VictoriaMetrics JSON行格式并推送
                 String jsonLines = prometheusService.convertToVictoriaMetricsJson(resultVO);
                 boolean pushSuccess = false;
                 if (jsonLines != null && !jsonLines.trim().isEmpty()) {
-                    log.info("推送模拟指标到VictoriaMetrics, metric={}, seriesCount={}", targetMetric, resultList.size());
+                    log.info("推送模拟指标到VictoriaMetrics, metric={}, seriesCount={}", targetMetric, resultVO.getResult().size());
                     pushSuccess = victoriaMetricsRepository.pushJsonData(jsonLines);
                 }
 
@@ -238,9 +252,39 @@ public class MetricsCollectService {
                 result.put("data", resultVO);
                 result.put("pushSuccess", pushSuccess);
                 return result;
-
             } catch (Exception e) {
                 log.error("指标[{}]模拟数据生成推送异常", targetMetric, e);
+                return null;
+            }
+        }, collectPool);
+    }
+
+    /**
+     * 异步生成模拟数据并通过 Prometheus Remote Write 协议推送到指定 Prometheus 实例
+     * <p>
+     * 复用 {@link #buildMockResultVO} 生成数据，与 {@link #asyncMockAndBuild} 区别仅在于推送协议。
+     *
+     * @param prometheusUrl Prometheus 实例地址（如 http://10.149.157.101:9090）
+     */
+    private CompletableFuture<Map<String, Object>> asyncMockAndPushToPrometheus(
+            String targetMetric, List<Map<String, String>> labelCombinations,
+            double baseValue, double variance, int pointCount, long intervalMs,
+            String prometheusUrl) {
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                // 复用公共数据生成方法
+                PrometheusResultVO resultVO = buildMockResultVO(targetMetric, labelCombinations, baseValue, variance, pointCount, intervalMs);
+
+                // 通过 Prometheus Remote Write 协议推送
+                log.info("推送模拟指标到Prometheus, metric={}, seriesCount={}, url={}", targetMetric, resultVO.getResult().size(), prometheusUrl);
+                prometheusRemoteWriterService.remoteWrite(targetMetric, resultVO, prometheusUrl);
+
+                Map<String, Object> result = new HashMap<>();
+                result.put("data", resultVO);
+                result.put("pushSuccess", true);
+                return result;
+            } catch (Exception e) {
+                log.error("指标[{}]模拟数据推送到Prometheus异常, url={}", targetMetric, prometheusUrl, e);
                 return null;
             }
         }, collectPool);
@@ -304,40 +348,40 @@ public class MetricsCollectService {
                 Arrays.asList(
                         createLabels("province", "1"),
                         createLabels("province", "320000")
-                ), 2.5E10, 1.0E9, 15, intervalMs));
+                ), 2.5E10, 1.0E9, 1, intervalMs));
         // computing_power_allocated_total
         futureList.add(asyncMockAndBuild("computing_power_allocated_total",
                 Arrays.asList(
                         createLabels("province", "1"),
                         createLabels("province", "320000")
-                ), 2.0E10, 8.0E8, 15, intervalMs));
+                ), 2.0E10, 8.0E8, 1, intervalMs));
         // server_total - 全网
         futureList.add(asyncMockAndBuild("server_total",
                 Arrays.asList(
                         createLabels("province", "1", "chip_type", "npu", "status", "operational"),
                         createLabels("province", "1", "chip_type", "nvidia", "status", "operational"),
                         createLabels("province", "1", "chip_type", "npu", "status", "monitoring")
-                ), 300, 30, 15, intervalMs));
+                ), 300, 30, 1, intervalMs));
         // server_total - 江苏省
         futureList.add(asyncMockAndBuild("server_total",
                 Arrays.asList(
                         createLabels("province", "320000", "chip_type", "npu", "status", "operational"),
                         createLabels("province", "320000", "chip_type", "nvidia", "status", "operational"),
                         createLabels("province", "320000", "chip_type", "npu", "status", "monitoring")
-                ), 60, 6, 15, intervalMs));
+                ), 60, 6, 1, intervalMs));
         // ai_card_total - 全网
         futureList.add(asyncMockAndBuild("ai_card_total",
                 Arrays.asList(
                         createLabels("province", "1", "chip_type", "npu", "chip_model", "910B", "status", "operational"),
                         createLabels("province", "1", "chip_type", "nvidia", "chip_model", "A100", "status", "operational"),
                         createLabels("province", "1", "chip_type", "npu", "chip_model", "910C", "status", "operational")
-                ), 1000, 100, 15, intervalMs));
+                ), 1000, 100, 1, intervalMs));
         // ai_card_total - 江苏省
         futureList.add(asyncMockAndBuild("ai_card_total",
                 Arrays.asList(
                         createLabels("province", "320000", "chip_type", "npu", "chip_model", "910B", "status", "operational"),
                         createLabels("province", "320000", "chip_type", "nvidia", "chip_model", "A100", "status", "operational")
-                ), 200, 20, 15, intervalMs));
+                ), 200, 20, 1, intervalMs));
 
         // 等待所有异步任务完成
         CompletableFuture.allOf(futureList.toArray(new CompletableFuture[0])).join();
@@ -357,33 +401,231 @@ public class MetricsCollectService {
                 Arrays.asList(
                         createLabels("province", "1"),
                         createLabels("province", "320000")
-                ), 100000, 10000, 5, intervalMs));
+                ), 100000, 10000, 1, intervalMs));
         // model_invocation_failed_total
         futureList.add(asyncMockAndBuild("model_invocation_failed_total",
                 Arrays.asList(
                         createLabels("province", "1"),
                         createLabels("province", "320000")
-                ), 500, 50, 5, intervalMs));
+                ), 500, 50, 1, intervalMs));
         // model_input_token_total
         futureList.add(asyncMockAndBuild("model_input_token_total",
                 Arrays.asList(
                         createLabels("province", "1"),
                         createLabels("province", "320000")
-                ), 5.0E7, 5.0E6, 5, intervalMs));
+                ), 5.0E7, 5.0E6, 1, intervalMs));
         // model_output_token_total
         futureList.add(asyncMockAndBuild("model_output_token_total",
                 Arrays.asList(
                         createLabels("province", "1"),
                         createLabels("province", "320000")
-                ), 3.0E7, 3.0E6, 5, intervalMs));
+                ), 3.0E7, 3.0E6, 1, intervalMs));
         // model_prefix_cache_token_total
         futureList.add(asyncMockAndBuild("model_prefix_cache_token_total",
                 Arrays.asList(
                         createLabels("province", "1"),
                         createLabels("province", "320000")
-                ), 5.0E6, 5.0E5, 5, intervalMs));
+                ), 5.0E6, 5.0E5, 1, intervalMs));
 
         // 等待所有异步任务完成
+        CompletableFuture.allOf(futureList.toArray(new CompletableFuture[0])).join();
+    }
+
+    // ===================== 5. 全网省全量真实数据模拟推送 =====================
+
+    /**
+     * 省份数据常量
+     * <p>
+     * 格式：regionCode, 总算力(PFLOPS), 在运服务器数, 卡数, 算力利用率avg%, 算力峰值利用率max%, 显存利用率avg%, 工作时段利用率%, 非工作时段利用率%
+     */
+    private static final Object[][] PROVINCE_DATA = {
+            {"1",       1433.0,  1013, 7032,  5.37,  11.70, 3.04, 100.00, 55.41},
+            {"110000",   97.67,    41,  376,  1.93,   4.61, 0.94,  76.00, 44.39},
+            {"120000",   43.70,    44,  224,  3.90,   8.31, 2.27, 100.00, 28.36},
+            {"130000",   50.71,    55,  292,  5.69,  11.10, 3.69, 100.00, 68.96},
+            {"150000",   29.94,    15,  127,  7.59,  14.75, 4.94,  99.02, 44.45},
+            {"140000",   41.10,    46,  386,  5.41,  10.28, 3.61, 100.00, 47.95},
+            {"370000",  129.65,    70,  380, 14.88,  30.24, 9.20,  98.05, 56.80},
+            {"310000",   27.82,    21,  116,  0.95,   3.25, 0.10,  97.86, 49.59},
+            {"320000",  141.64,    80,  553,  7.12,  15.85, 3.89, 100.00, 52.52},
+            {"330000",   97.55,    54,  498,  5.40,  13.02, 2.58, 100.00, 57.86},
+            {"340000",  104.62,    58,  430,  6.51,  14.62, 3.51, 100.00, 66.81},
+            {"350000",   38.15,    38,  189,  8.42,  12.88, 6.77, 100.00, 74.32},
+            {"420000",   39.02,    23,  139,  4.69,  10.53, 2.53,  95.00, 56.64},
+            {"430000",   38.92,    39,  256, 10.33,  17.09, 7.83, 100.00, 54.49},
+            {"410000",   36.72,    30,  308,  6.43,  15.38, 3.12, 100.00, 68.30},
+            {"360000",   54.97,    52,  304,  7.49,  15.60, 4.49, 100.00, 42.01},
+            {"210000",   23.80,    16,  164,  3.92,  11.81, 1.00, 100.00, 62.95},
+            {"220000",   31.62,    30,  234,  4.29,   9.43, 2.39, 100.00, 55.27},
+            {"230000",   19.21,    13,  116,  3.44,   8.85, 1.44, 100.00, 68.92},
+            {"610000",   49.04,    51,  260,  1.85,   5.69, 0.43, 100.00, 64.90},
+            {"620000",   40.79,    25,  152, 14.96,  34.56, 7.71, 100.00, 73.88},
+            {"630000",   26.04,    16,   92,  5.06,  13.17, 2.06,  97.00, 58.07},
+            {"640000",   28.04,    21,  129,  1.76,   6.25, 0.10, 100.00, 50.08},
+            {"650000",   71.37,    62,  428,  7.70,  14.65, 5.13, 100.00, 46.16},
+            {"510000",   80.12,    47,  256,  3.02,   6.59, 1.70,  77.00, 47.00},
+            {"500000",   55.06,    34,  212,  1.92,   6.16, 0.35, 100.00, 74.01},
+            {"540000",   15.26,    16,   76,  0.35,   1.03, 0.10,  65.00, 29.40},
+    };
+
+    /**
+     * 模拟数据构建器函数式接口
+     * <p>
+     * 统一 asyncMockAndBuild 和 asyncMockAndPushToPrometheus 的调用签名，
+     * 便于 {@link #mockAllProvincesRealMetricsInternal} 复用省份数据遍历逻辑。
+     */
+    @FunctionalInterface
+    private interface MockMetricBuilder {
+        CompletableFuture<Map<String, Object>> build(
+                String targetMetric,
+                List<Map<String, String>> labelCombinations,
+                double baseValue, double variance,
+                int pointCount, long intervalMs);
+    }
+
+    /**
+     * 按照文档真实数据，为所有网省生成并推送指标到VictoriaMetrics（默认原值模式）
+     */
+    public void mockAllProvincesRealMetrics() {
+        mockAllProvincesRealMetrics(false);
+    }
+
+    /**
+     * 按照文档真实数据，为所有网省生成并推送指标到VictoriaMetrics
+     *
+     * @param withVariance true=波动模式；false=原值模式（variance=0，精确推送文档原始值）
+     */
+    public void mockAllProvincesRealMetrics(boolean withVariance) {
+        mockAllProvincesRealMetricsInternal(withVariance, this::asyncMockAndBuild);
+        log.info("mockAllProvincesRealMetrics 全量省份数据推送到VictoriaMetrics完成, withVariance={}", withVariance);
+    }
+
+    /**
+     * 按照文档真实数据，为所有网省生成指标并通过 Prometheus Remote Write 协议推送到指定 Prometheus 实例
+     * <p>
+     * 数据和标签与 {@link #mockAllProvincesRealMetrics(boolean)} 完全一致，
+     * 区别在于推送目标为 Prometheus Remote Write 端点。
+     *
+     * @param withVariance true=波动模式；false=原值模式
+     * @param prometheusUrl Prometheus 实例地址（如 http://10.149.157.101:9090）
+     */
+    public void mockAllProvincesRealMetricsToPrometheus(boolean withVariance, String prometheusUrl) {
+        MockMetricBuilder prometheusBuilder = (metric, labels, base, v, points, interval) ->
+                asyncMockAndPushToPrometheus(metric, labels, base, v, points, interval, prometheusUrl);
+        mockAllProvincesRealMetricsInternal(withVariance, prometheusBuilder);
+        log.info("mockAllProvincesRealMetricsToPrometheus 全量省份数据推送到Prometheus完成, url={}, withVariance={}", prometheusUrl, withVariance);
+    }
+
+    /**
+     * 全量网省真实数据模拟推送核心逻辑（支持不同推送目标）
+     * <p>
+     * 通过 {@link MockMetricBuilder} 函数式接口，将省份数据遍历逻辑与推送目标解耦：
+     * <ul>
+     *   <li>推 VictoriaMetrics → 传入 this::asyncMockAndBuild</li>
+     *   <li>推 Prometheus Remote Write → 传入 prometheusUrl 对应的 builder</li>
+     * </ul>
+     *
+     * @param withVariance true=波动模式；false=原值模式
+     * @param builder      模拟数据构建器，决定推送目标
+     */
+    private void mockAllProvincesRealMetricsInternal(boolean withVariance, MockMetricBuilder builder) {
+        List<CompletableFuture<Map<String, Object>>> futureList = new ArrayList<>();
+        long intervalMs = 60 * 1000L;
+
+        // ---- computing_power_total：逐省推送，baseValue取真实算力值 ----
+        for (Object[] row : PROVINCE_DATA) {
+            String prov = (String) row[0];
+            double totalPflops = (Double) row[1] * 1e15;
+            futureList.add(builder.build("computing_power_total",
+                    java.util.Collections.singletonList(createLabels("province", prov)),
+                    totalPflops, withVariance ? totalPflops * 0.01 : 0, 1, intervalMs));
+        }
+
+        // ---- computing_power_allocated_total：已分配算力 = 总算力 × 算力利用率 / 100 ----
+        for (Object[] row : PROVINCE_DATA) {
+            String prov = (String) row[0];
+            double totalPflops     = (Double) row[1] * 1e15;
+            double utilizationPct  = (Double) row[4];
+            double allocatedPflops = totalPflops * utilizationPct / 100.0;
+            futureList.add(builder.build("computing_power_allocated_total",
+                    java.util.Collections.singletonList(createLabels("province", prov)),
+                    allocatedPflops, withVariance ? allocatedPflops * 0.01 : 0, 1, intervalMs));
+        }
+
+        // ---- server_total（npu在运 + nvidia在运） ----
+        for (Object[] row : PROVINCE_DATA) {
+            String prov = (String) row[0];
+            int serverCount = (Integer) row[2];
+            int npuCount = (int) (serverCount * 0.8);
+            int nvidiaCount = serverCount - npuCount;
+            futureList.add(builder.build("server_total",
+                    java.util.Arrays.asList(
+                            createLabels("province", prov, "chip_type", "npu", "status", "operational"),
+                            createLabels("province", prov, "chip_type", "nvidia", "status", "operational")
+                    ), npuCount, withVariance ? npuCount * 0.05 : 0, 1, intervalMs));
+            futureList.add(builder.build("server_total",
+                    java.util.Collections.singletonList(
+                            createLabels("province", prov, "chip_type", "nvidia", "status", "operational")
+                    ), nvidiaCount, withVariance ? nvidiaCount * 0.05 : 0, 1, intervalMs));
+        }
+
+        // ---- ai_card_total（910B npu在运） ----
+        for (Object[] row : PROVINCE_DATA) {
+            String prov = (String) row[0];
+            int cardCount = (Integer) row[3];
+            int npuCards = (int) (cardCount * 0.8);
+            int nvidiaCards = cardCount - npuCards;
+            futureList.add(builder.build("ai_card_total",
+                    java.util.Arrays.asList(
+                            createLabels("province", prov, "chip_type", "npu", "chip_model", "910B", "status", "operational"),
+                            createLabels("province", prov, "chip_type", "nvidia", "chip_model", "nvidia-H200", "status", "operational")
+                    ), npuCards, withVariance ? npuCards * 0.05 : 0, 1, intervalMs));
+            futureList.add(builder.build("ai_card_total",
+                    java.util.Collections.singletonList(
+                            createLabels("province", prov, "chip_type", "nvidia", "chip_model", "nvidia-H200", "status", "operational")
+                    ), nvidiaCards, withVariance ? nvidiaCards * 0.05 : 0, 1, intervalMs));
+        }
+
+        // ---- ai_card_power_utilization（avg & max） ----
+        for (Object[] row : PROVINCE_DATA) {
+            String prov = (String) row[0];
+            double avgUtil = (Double) row[4];
+            double maxUtil = (Double) row[5];
+            futureList.add(builder.build("ai_card_power_utilization",
+                    java.util.Arrays.asList(
+                            createLabels("province", prov, "type", "avg"),
+                            createLabels("province", prov, "type", "max")
+                    ), avgUtil, withVariance ? avgUtil * 0.05 : 0, 1, intervalMs));
+            futureList.add(builder.build("ai_card_power_utilization",
+                    java.util.Collections.singletonList(createLabels("province", prov, "type", "max")),
+                    maxUtil, withVariance ? maxUtil * 0.05 : 0, 1, intervalMs));
+        }
+
+        // ---- ai_card_memory_utilization（avg） ----
+        for (Object[] row : PROVINCE_DATA) {
+            String prov = (String) row[0];
+            double memUtil = (Double) row[6];
+            futureList.add(builder.build("ai_card_memory_utilization",
+                    java.util.Collections.singletonList(createLabels("province", prov, "type", "avg")),
+                    memUtil, withVariance ? memUtil * 0.05 : 0, 1, intervalMs));
+        }
+
+        // ---- ai_card_time_power_utilization（工作时段on + 非工作时段off 分开推送，避免重复时间戳） ----
+        for (Object[] row : PROVINCE_DATA) {
+            String prov = (String) row[0];
+            double workOn  = (Double) row[7];
+            double workOff = (Double) row[8];
+            // work=on 单独推送
+            futureList.add(builder.build("ai_card_time_power_utilization",
+                    java.util.Collections.singletonList(createLabels("province", prov, "work", "on")),
+                    workOn, withVariance ? workOn * 0.05 : 0, 1, intervalMs));
+            // work=off 单独推送，使用 workOff 真实值
+            futureList.add(builder.build("ai_card_time_power_utilization",
+                    java.util.Collections.singletonList(createLabels("province", prov, "work", "off")),
+                    workOff, withVariance ? workOff * 0.05 : 0, 1, intervalMs));
+        }
+
+        log.info("mockAllProvincesRealMetricsInternal 开始推送全量省份数据, withVariance={}, 任务数={}", withVariance, futureList.size());
         CompletableFuture.allOf(futureList.toArray(new CompletableFuture[0])).join();
     }
 

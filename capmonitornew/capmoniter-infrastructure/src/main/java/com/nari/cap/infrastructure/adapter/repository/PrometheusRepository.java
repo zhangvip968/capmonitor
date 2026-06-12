@@ -7,7 +7,7 @@ import com.nari.cap.domain.prometheus.adapter.repository.IPrometheusRepository;
 import com.nari.cap.domain.prometheus.model.valobj.PrometheusQueryVO;
 import com.nari.cap.domain.prometheus.model.valobj.PrometheusRangeQueryVO;
 import com.nari.cap.domain.prometheus.model.valobj.PrometheusResultVO;
-import com.nari.cap.infrastructure.common.HttpUtil;
+import com.nari.cap.types.common.HttpUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Repository;
@@ -25,12 +25,12 @@ import java.util.Map;
  * 实现 {@link com.nari.cap.domain.prometheus.adapter.repository.IPrometheusRepository} 接口，
  * 通过HTTP POST查询Prometheus的即时查询和区间查询接口。
  * <p>
- * HTTP请求逻辑委托给 {@link com.nari.cap.infrastructure.common.HttpUtil} 工具类，
+ * HTTP请求逻辑委托给 {@link com.nari.cap.types.common.HttpUtil} 工具类，
  * 本类只负责参数组装、URL编码、响应验证和结果构建。
  * <p>
  * 同时支持通过VictoriaMetrics的PromQL兼容接口查询数据（VM支持Prometheus查询API）。
  *
- * @see com.nari.cap.infrastructure.common.HttpUtil
+ * @see com.nari.cap.types.common.HttpUtil
  * @see com.nari.cap.domain.prometheus.adapter.repository.IPrometheusRepository
  */
 @Slf4j
