@@ -22,6 +22,8 @@ public class ResourceAllScheduledTask {
     public void collectModelAndBusinessInfo() {
         if (isTestData) {
             metricsCollectService.mockAllProvincesRealMetrics();
+            metricsCollectService.mockBaseInfoMetrics();
+
         }
     }
 }
