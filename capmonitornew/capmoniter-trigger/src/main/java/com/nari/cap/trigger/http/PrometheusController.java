@@ -1,21 +1,11 @@
 package com.nari.cap.trigger.http;
 
-import com.nari.cap.domain.prometheus.model.valobj.MetricsResultVO;
-import com.nari.cap.domain.prometheus.model.valobj.PrometheusQueryVO;
-import com.nari.cap.domain.prometheus.model.valobj.PrometheusRangeQueryVO;
-import com.nari.cap.domain.prometheus.model.valobj.PrometheusResultVO;
-import com.nari.cap.domain.prometheus.model.valobj.ProvinceMetricResultVO;
-import com.nari.cap.domain.prometheus.model.valobj.ProvinceMetricsRequestVO;
-import com.nari.cap.domain.prometheus.model.valobj.PushMetricRequestVO;
-import com.nari.cap.domain.prometheus.model.valobj.QueryWithTransformRequestVO;
+import com.nari.cap.domain.job.service.MetricsCollectService;
+import com.nari.cap.domain.prometheus.model.valobj.*;
 import com.nari.cap.domain.prometheus.service.PrometheusService;
 import com.nari.cap.types.common.Response;
 import org.apache.commons.lang3.StringUtils;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
 import java.util.List;
@@ -44,6 +34,24 @@ public class PrometheusController {
 
     @Resource
     private PrometheusService prometheusService;
+
+    @Resource
+    private MetricsCollectService metricsCollectService;
+
+    /**
+     * 触发全量网省真实数据模拟推送到VictoriaMetrics
+     * <p>
+     * 根据文档真实数据，为27个网省（含全网）生成并推送以下指标：
+     * computing_power_total、server_total、ai_card_total、
+     * ai_card_power_utilization、ai_card_time_power_utilization、ai_card_memory_utilization
+     *
+     * @return 触发结果
+     */
+    @GetMapping("/mockAllProvincesRealMetrics")
+    public Response<String> mockAllProvincesRealMetrics() {
+        metricsCollectService.mockAllProvincesRealMetrics();
+        return Response.success("全量省份模拟数据推送完成");
+    }
 
     /**
      * 即时查询Prometheus指标数据

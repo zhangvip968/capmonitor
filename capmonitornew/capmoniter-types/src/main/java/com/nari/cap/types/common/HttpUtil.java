@@ -1,4 +1,4 @@
-package com.nari.cap.infrastructure.common;
+package com.nari.cap.types.common;
 
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
@@ -12,10 +12,18 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
  * HTTP公共工具类
- * 通用HTTP请求工具，支持GET/POST、表单/JSON、Basic Auth、多格式响应返回
+ * <p>
+ * 通用HTTP请求工具，支持GET/POST、表单/JSON、二进制POST、Basic Auth、多格式响应返回。
+ * 放置在 types 公共模块，供 domain 和 infrastructure 层共同复用。
+ *
+ * @see #postJson(String, String, String, String) JSON格式POST
+ * @see #postBinary(String, byte[], String, Map, String, String, int) 二进制POST（支持Protobuf/Snappy）
+ * @see #doGet(String) GET请求
  */
 @Slf4j
 public class HttpUtil {
@@ -29,11 +37,14 @@ public class HttpUtil {
 
     /**
      * 构建 Basic Auth 认证请求头 Value
+     * <p>
+     * 公共方法，供其他服务类复用（如 PrometheusRemoteWriterServiceImpl）
+     *
      * @param username 用户名
      * @param password 密码
-     * @return 编码后的 Authorization 值，为空则返回 null
+     * @return 编码后的 Authorization 值（如 "Basic dXNlcjpwYXNz"），为空则返回 null
      */
-    private static String buildBasicAuth(String username, String password) {
+    public static String buildBasicAuth(String username, String password) {
         if (username == null || username.trim().isEmpty()
                 || password == null || password.trim().isEmpty()) {
             return null;
@@ -205,6 +216,103 @@ public class HttpUtil {
                 connection.disconnect();
             }
         }
+    }
+
+    // ===================== 【二进制POST请求 - 支持Protobuf/Snappy等非JSON格式】 =====================
+
+    /**
+     * 二进制POST请求，支持自定义请求头、Basic Auth、重试机制
+     * <p>
+     * 适用于非JSON格式的HTTP POST场景，如 Prometheus Remote Write（Protobuf + Snappy压缩）等。
+     * 与 {@link #postJson} 的区别：
+     * <ul>
+     *   <li>请求体为 byte[] 而非 String，支持二进制数据</li>
+     *   <li>支持自定义额外请求头（如 Content-Encoding、X-Prometheus-Remote-Write-Version）</li>
+     *   <li>内置重试机制，失败后自动重试</li>
+     * </ul>
+     *
+     * @param requestUrl   完整请求地址
+     * @param body         请求体字节数组
+     * @param contentType  Content-Type（如 "application/x-protobuf"）
+     * @param extraHeaders 额外请求头（可为null），如 Content-Encoding: snappy
+     * @param username     Basic Auth用户名（可为null）
+     * @param password     Basic Auth密码（可为null）
+     * @param maxRetry     最大重试次数（最小为1）
+     * @return true-推送成功，false-推送失败（含重试耗尽）
+     */
+    public static boolean postBinary(String requestUrl, byte[] body, String contentType,
+                                     Map<String, String> extraHeaders,
+                                     String username, String password, int maxRetry) {
+        if (maxRetry < 1) {
+            maxRetry = 1;
+        }
+        for (int attempt = 1; attempt <= maxRetry; attempt++) {
+            HttpURLConnection connection = null;
+            try {
+                URL url = new URL(requestUrl);
+                connection = (HttpURLConnection) url.openConnection();
+                connection.setRequestMethod("POST");
+                connection.setConnectTimeout(DEFAULT_CONNECT_TIMEOUT);
+                connection.setReadTimeout(DEFAULT_READ_TIMEOUT);
+                connection.setDoOutput(true);
+
+                // Content-Type + Content-Length
+                connection.setRequestProperty("Content-Type", contentType);
+                connection.setRequestProperty("Content-Length", String.valueOf(body.length));
+
+                // 额外请求头（如 Content-Encoding、X-Prometheus-Remote-Write-Version）
+                if (extraHeaders != null) {
+                    for (Map.Entry<String, String> entry : extraHeaders.entrySet()) {
+                        connection.setRequestProperty(entry.getKey(), entry.getValue());
+                    }
+                }
+
+                // Basic Auth
+                String auth = buildBasicAuth(username, password);
+                if (auth != null) {
+                    connection.setRequestProperty("Authorization", auth);
+                }
+
+                // 写入二进制请求体
+                try (OutputStream os = connection.getOutputStream()) {
+                    os.write(body);
+                    os.flush();
+                }
+
+                // 检查响应
+                int responseCode = connection.getResponseCode();
+                if (responseCode >= 200 && responseCode < 300) {
+                    log.info("POST binary success, url={}, responseCode={}", requestUrl, responseCode);
+                    return true;
+                }
+                // 非成功响应，记录错误信息
+                String errorBody = readResponse(connection);
+                log.warn("POST binary failed, url={}, status={}, attempt={}/{}, body={}",
+                        requestUrl, responseCode, attempt, maxRetry, errorBody);
+            } catch (Exception e) {
+                log.error("POST binary exception, url={}, attempt={}/{}", requestUrl, attempt, maxRetry, e);
+            } finally {
+                if (connection != null) {
+                    connection.disconnect();
+                }
+            }
+        }
+        log.error("POST binary failed after {} retries, url={}", maxRetry, requestUrl);
+        return false;
+    }
+
+    /**
+     * 二进制POST请求（无认证，无重试）
+     * <p>
+     * 快捷方法，等效于 {@code postBinary(url, body, contentType, null, null, null, 1)}
+     *
+     * @param requestUrl  完整请求地址
+     * @param body        请求体字节数组
+     * @param contentType Content-Type
+     * @return true-推送成功，false-推送失败
+     */
+    public static boolean postBinary(String requestUrl, byte[] body, String contentType) {
+        return postBinary(requestUrl, body, contentType, null, null, null, 1);
     }
 
     // ===================== 【GET 请求系列】 =====================

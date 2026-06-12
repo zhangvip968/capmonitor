@@ -1,7 +1,7 @@
 package com.nari.cap.infrastructure.adapter.repository;
 
 import com.nari.cap.domain.prometheus.adapter.repository.IVictoriaMetricsRepository;
-import com.nari.cap.infrastructure.common.HttpUtil;
+import com.nari.cap.types.common.HttpUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Repository;
@@ -31,7 +31,7 @@ import org.springframework.stereotype.Repository;
  *   <li>victoriametrics.password - Basic Auth密码（可选，默认空）</li>
  * </ul>
  *
- * @see com.nari.cap.infrastructure.common.HttpUtil#postJson
+ * @see com.nari.cap.types.common.HttpUtil#postJson
  */
 @Slf4j
 @Repository
@@ -63,7 +63,7 @@ public class VictoriaMetricsRepository implements IVictoriaMetricsRepository {
     /**
      * 推送JSON行格式数据到VictoriaMetrics
      * <p>
-     * 调用 {@link com.nari.cap.infrastructure.common.HttpUtil#postJson} 发送HTTP POST请求，
+     * 调用 {@link com.nari.cap.types.common.HttpUtil#postJson} 发送HTTP POST请求，
      * Content-Type为application/json，将转换后的指标数据导入到VictoriaMetrics中。
      * <p>
      * 推送流程：
