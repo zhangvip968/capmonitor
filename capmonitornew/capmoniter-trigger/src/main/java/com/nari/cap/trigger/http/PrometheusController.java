@@ -4,6 +4,7 @@ import com.nari.cap.domain.job.service.MetricsCollectService;
 import com.nari.cap.domain.prometheus.model.valobj.*;
 import com.nari.cap.domain.prometheus.service.PrometheusService;
 import com.nari.cap.types.common.Response;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.web.bind.annotation.*;
 
@@ -30,6 +31,7 @@ import java.util.Map;
  */
 @RestController
 @RequestMapping("/api/v1/prometheus")
+@Slf4j
 public class PrometheusController {
 
     @Resource
@@ -51,6 +53,25 @@ public class PrometheusController {
     public Response<String> mockAllProvincesRealMetrics() {
         metricsCollectService.mockAllProvincesRealMetrics();
         return Response.success("全量省份模拟数据推送完成");
+    }
+
+    /**
+     * 测试接口：全量网省模拟数据推送到Prometheus（Remote Write协议）
+     * <p>
+     * 与 {@link #mockAllProvincesRealMetrics} 使用完全相同的数据和标签，
+     * 区别在于通过 Prometheus Remote Write 协议推送到指定 Prometheus 实例。
+     * <p>
+     * 推送流程：生成模拟数据 → 构建 WriteRequest → Protobuf序列化 → Snappy压缩 → HTTP POST /api/v1/write
+     *
+     * @param url Prometheus实例地址（默认 http://10.149.157.101:9090）
+     * @return 推送结果
+     */
+    @GetMapping("/testPushToPrometheus")
+    public Response<String> testPushToPrometheus(
+            @RequestParam(value = "url", defaultValue = "http://10.149.157.101:9090") String url) {
+        log.info("测试推送全量省份数据到Prometheus, url={}", url);
+        metricsCollectService.mockAllProvincesRealMetricsToPrometheus(false, url);
+        return Response.success("全量省份数据推送到Prometheus完成, url=" + url);
     }
 
     /**
