@@ -491,6 +491,18 @@ public class MetricsCollectService {
                     totalPflops, withVariance ? totalPflops * 0.01 : 0, 1, intervalMs));
         }
 
+        // ---- computing_power_allocated_total：已分配算力 = 总算力 × 算力利用率 / 100 ----
+        for (Object[] row : provinceData) {
+            String prov = (String) row[0];
+            double totalPflops     = (Double) row[1] * 1e15; // 总算力，转换为实际单位
+            double utilizationPct  = (Double) row[4];        // 算力利用率（%）
+            double allocatedPflops = totalPflops * utilizationPct / 100.0; // 已分配算力
+            // 波动比例与 computing_power_total 保持一致（1%），避免已分配算力超出总算力
+            futureList.add(asyncMockAndBuild("computing_power_allocated_total",
+                    java.util.Collections.singletonList(createLabels("province", prov)),
+                    allocatedPflops, withVariance ? allocatedPflops * 0.01 : 0, 1, intervalMs));
+        }
+
         // ---- server_total（npu在运 + nvidia在运） ----
         for (Object[] row : provinceData) {
             String prov = (String) row[0];
