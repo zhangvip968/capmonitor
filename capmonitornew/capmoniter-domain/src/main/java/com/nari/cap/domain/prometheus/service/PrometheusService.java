@@ -1008,26 +1008,30 @@ public class PrometheusService {
     public Map<String, PrometheusResultVO> queryMetricsByMetricName(
             List<ProvinceMetricsQueryVO> queryVOList, String region, String time) {
         // Step 1: 从DB匹配每个指标的配置
-        List<PromMetricLibEntity> entities = new ArrayList<>();
-        for (ProvinceMetricsQueryVO provinceMetricsQueryVO : queryVOList) {
-            String metricName = provinceMetricsQueryVO.getMetricName();
-            if (metricName == null || metricName.trim().isEmpty()) {
-                continue;
-            }
-            Map<String, String> variables = provinceMetricsQueryVO.getVariables();
-            PromMetricLibEntity entity = promMetricLibRepository.queryByRegionAndMetricName(region, metricName);
-            if (entity == null) {
-                log.warn("Metric config not found, metricName={}, region={}", metricName, region);
-                continue;
-            }
-            entity.setVariables(variables);
-            entities.add(entity);
-        }
+//        List<PromMetricLibEntity> entities = new ArrayList<>();
+//        for (ProvinceMetricsQueryVO provinceMetricsQueryVO : queryVOList) {
+//            String metricName = provinceMetricsQueryVO.getMetricName();
+//            if (metricName == null || metricName.trim().isEmpty()) {
+//                continue;
+//            }
+//            Map<String, String> variables = provinceMetricsQueryVO.getVariables();
+//            PromMetricLibEntity entity = promMetricLibRepository.queryByRegionAndMetricName(region, metricName);
+//            if (entity == null) {
+//                log.warn("Metric config not found, metricName={}, region={}", metricName, region);
+//                continue;
+//            }
+//            entity.setVariables(variables);
+//            entities.add(entity);
+//        }
+//        if (entities.isEmpty()) {
+//            log.warn("No metric config found for any of the requested metrics, region={}", region);
+//            return Collections.emptyMap();
+//        }
+
+        List<PromMetricLibEntity> entities = resolveMetricEntities(queryVOList, region);
         if (entities.isEmpty()) {
-            log.warn("No metric config found for any of the requested metrics, region={}", region);
             return Collections.emptyMap();
         }
-
         // Step 2: 多线程并发查询 VictoriaMetrics
         List<CompletableFuture<MetricQueryTaskResult>> futureList = new ArrayList<>();
         for (PromMetricLibEntity entity : entities) {
