@@ -52,4 +52,16 @@ public interface IPromMetricLibRepository {
      * @return 该区域启用状态的指标配置列表，不会返回null
      */
     List<PromMetricLibEntity> queryEnabledByRegion(String region);
+
+    /**
+     * 根据区域和多个指标名批量查询指标配置
+     * <p>
+     * 通过 region + metric_name IN (...) 批量查询，替代 for 循环逐条查询。
+     * 只返回 status=1 的启用指标。
+     *
+     * @param region      网省编码，如 "all"、"110000"（北京市）
+     * @param metricNames 指标英文名称列表
+     * @return 匹配的指标配置实体列表，不会返回null（未匹配到的不会出现在列表中）
+     */
+    List<PromMetricLibEntity> queryByRegionAndMetricNames(String region, List<String> metricNames);
 }

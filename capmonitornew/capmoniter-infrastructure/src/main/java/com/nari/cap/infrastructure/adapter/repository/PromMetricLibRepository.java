@@ -69,6 +69,29 @@ public class PromMetricLibRepository implements IPromMetricLibRepository {
     }
 
     /**
+     * 根据区域和多个指标名批量查询指标配置
+     *
+     * @param region      网省编码
+     * @param metricNames 指标英文名称列表
+     * @return 匹配的指标实体列表，不会返回null
+     */
+    @Override
+    public List<PromMetricLibEntity> queryByRegionAndMetricNames(String region, List<String> metricNames) {
+        if (metricNames == null || metricNames.isEmpty()) {
+            return new ArrayList<>();
+        }
+        List<PromMetricLibPO> poList = promMetricLibMapper.queryByRegionAndMetricNames(region, metricNames);
+        if (poList == null || poList.isEmpty()) {
+            return new ArrayList<>();
+        }
+        List<PromMetricLibEntity> entities = new ArrayList<>(poList.size());
+        for (PromMetricLibPO po : poList) {
+            entities.add(convertToEntity(po));
+        }
+        return entities;
+    }
+
+    /**
      * 根据区域查询所有启用的指标配置
      *
      * @param region 网省编码

@@ -1,5 +1,6 @@
 package com.nari.cap.domain.prometheus.model.valobj;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -20,29 +21,21 @@ import java.util.List;
 @AllArgsConstructor
 public class ProvinceRangeMetricsRequestVO {
 
-    /** 指标查询列表，每个元素包含指标名和该指标的 PromQL 变量映射 */
+    @Schema(description = "指标查询列表，每个元素包含 metricName 和该指标的 PromQL 变量映射")
     private List<ProvinceMetricsQueryVO> metricNames;
 
-    /** 网省编码，如 "all"、"110000"（北京市） */
+    @Schema(description = "网省编码，如 all、110000（北京市）", example = "all")
     private String region;
 
-    /**
-     * 时间范围类型
-     * <ul>
-     *   <li>"7d"  — 近7天</li>
-     *   <li>"1m"  — 近1月</li>
-     *   <li>"6m"  — 近6月</li>
-     *   <li>"custom" — 自定义，需传 start/end</li>
-     * </ul>
-     */
+    @Schema(description = "时间范围类型: 7d(近7天)/1m(近1月)/6m(近6月)/custom(自定义，需传start/end)", example = "7d")
     private String rangeType;
 
-    /** 步长，如 "1h"、"5m"、"1d" */
+    @Schema(description = "步长，如 1h、5m、1d", example = "1h")
     private String step;
 
-    /** 自定义开始时间戳（秒），rangeType=custom 时必填 */
+    @Schema(description = "自定义开始时间戳（秒），rangeType=custom 时必填")
     private String start;
 
-    /** 自定义结束时间戳（秒），rangeType=custom 时必填 */
+    @Schema(description = "自定义结束时间戳（秒），rangeType=custom 时必填")
     private String end;
 }

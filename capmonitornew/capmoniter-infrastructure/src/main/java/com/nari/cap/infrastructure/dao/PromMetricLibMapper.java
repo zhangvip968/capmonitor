@@ -50,4 +50,16 @@ public interface PromMetricLibMapper extends BaseMapper<PromMetricLib> {
      * @return 该区域启用状态的指标PO列表
      */
     List<PromMetricLibPO> queryEnabledByRegion(@Param("region") String region);
+
+    /**
+     * 根据区域编码和多个指标名批量查询
+     * <p>
+     * 查询条件：status = 1 AND region = #{region} AND metric_name IN (...)
+     * 用于批量获取多个指标的配置，替代 for 循环逐条查询。
+     *
+     * @param region      网省编码，如 "all"、"110000"
+     * @param metricNames 指标英文名称列表
+     * @return 匹配的指标PO列表，可能为空列表
+     */
+    List<PromMetricLibPO> queryByRegionAndMetricNames(@Param("region") String region, @Param("metricNames") List<String> metricNames);
 }

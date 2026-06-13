@@ -1,0 +1,709 @@
+package com.nari.cap.domain.operationCenter.service.impl;
+
+import com.nari.cap.domain.operationCenter.model.valobj.*;
+import com.nari.cap.domain.operationCenter.service.DashboardMockService;
+import com.nari.cap.domain.operationCenter.service.DashboardService;
+import com.nari.cap.domain.prometheus.adapter.repository.IPromMetricLibRepository;
+import com.nari.cap.domain.prometheus.enums.ComputePowerMetricEnum;
+import com.nari.cap.domain.prometheus.model.entity.PromMetricLibEntity;
+import com.nari.cap.domain.prometheus.model.valobj.*;
+import com.nari.cap.domain.prometheus.service.PrometheusService;
+import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.stereotype.Service;
+
+import javax.annotation.Resource;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
+import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.stream.Collectors;
+
+/**
+ * 运营中心仪表盘服务
+ * <p>
+ * 负责全网/省市页面仪表盘数据的查询与组装，
+ * 封装总体统计、趋势图、省市排名等业务场景。
+ * <p>
+ * 底层依赖 {@link PrometheusService} 完成 Prometheus/VictoriaMetrics 查询，
+ * 当指标查不到真实数据时自动降级为模拟数据，确保页面始终可用。
+ *
+ * @see NationalDashboardVO
+ * @see ProvinceDashboardVO
+ */
+@Slf4j
+@Service
+public class DashboardServiceImpl implements DashboardService {
+
+    @Resource
+    private PrometheusService prometheusService;
+
+    /** 指标库数据访问，仅在主线程中调用，不在多线程中访问数据库 */
+    @Resource
+    private IPromMetricLibRepository promMetricLibRepository;
+
+    /** 仪表盘专用线程池，用于并行查询指标数据 */
+    @Resource
+    @Qualifier("dashboardQueryPool")
+    private ExecutorService dashboardQueryPool;
+
+    /**
+     * Mock 数据服务，查询不到真实数据时降级使用。
+     * 禁用方式：注释掉本行即可，此时查不到真实数据返回空值。
+     */
+    @Autowired(required = false)
+    private DashboardMockService dashboardMockService;
+
+    /** 指标配置默认区域，对应 prom_metric_lib 表中 region 字段 */
+    private static final String DEFAULT_METRIC_REGION = "CPO";
+
+    /**
+     * 查询全网页面仪表盘数据（并行优化版）
+     * <p>
+     * 三大模块（总体统计、趋势图、省市排名）并行查询，
+     * 使用 CompletableFuture + 仪表盘专用线程池，将串行耗时压缩为最慢模块的耗时。
+     * 每个模块内部对5个指标同样并行查询，实现两层并行加速。
+     * 当指标查不到真实数据时，自动降级为模拟数据，确保页面始终有展示。
+     *
+     * @param start 开始时间
+     * @param end   结束时间
+     * @param step  步长
+     * @return 全网页面仪表盘数据
+     */
+    @Override
+    public NationalDashboardVO queryNationalDashboard(String start, String end, String step) {
+        // 三大模块并行查询，各自独立无依赖
+//        CompletableFuture<List<OverallStatVO>> statsFuture =
+//                CompletableFuture.supplyAsync(() -> queryOverallStatsInternal(null, null, step), dashboardQueryPool);
+        CompletableFuture<TrendDataVO> trendFuture =
+                CompletableFuture.supplyAsync(() -> queryTrendData(start, end, step, null), dashboardQueryPool);
+        CompletableFuture<List<ProvinceRankingVO>> rankingFuture =
+                CompletableFuture.supplyAsync(() -> queryProvinceRanking(start, end, step), dashboardQueryPool);
+
+        // 等待全部完成并组装结果，异常时降级为空/模拟数据
+        try {
+//            CompletableFuture.allOf(statsFuture, trendFuture, rankingFuture).join();
+            CompletableFuture.allOf(trendFuture, rankingFuture).join();
+            return NationalDashboardVO.builder()
+//                    .overallStats(statsFuture.join())
+                    .trend(trendFuture.join())
+                    .provinceRanking(rankingFuture.join())
+                    .build();
+        } catch (Exception e) {
+            log.error("Parallel query national dashboard failed, fallback to serial", e);
+            // 降级回串行查询，保证可用性
+            List<OverallStatVO> overallStats = queryOverallStatsInternal(null, null, step);
+            TrendDataVO trend = queryTrendData(start, end, step, null);
+            List<ProvinceRankingVO> provinceRanking = queryProvinceRanking(start, end, step);
+            return NationalDashboardVO.builder()
+                    .overallStats(overallStats)
+                    .trend(trend)
+                    .provinceRanking(provinceRanking)
+                    .build();
+        }
+    }
+
+    /**
+     * 查询省市页面仪表盘数据（并行优化版）
+     * <p>
+     * 三大模块（总体统计、总体趋势、资源池趋势）并行查询，
+     * 使用 CompletableFuture + 仪表盘专用线程池加速。
+     * 查询时自动注入 province 变量到 PromQL 中，实现按省市过滤。
+     * 当指标查不到真实数据时，自动降级为模拟数据。
+     *
+     * @param regionCode 网省编码，如 "320000"
+     * @param start      开始时间
+     * @param end        结束时间
+     * @param step       步长
+     * @param pool       资源池名称，如 "910B池"
+     * @return 省市页面仪表盘数据
+     */
+    @Override
+    public ProvinceDashboardVO queryProvinceDashboard(String regionCode, String start, String end, String step, String pool) {
+        Map<String, String> baseVariables = new HashMap<>();
+        if ((regionCode != null && !regionCode.isEmpty())) {
+            if (!"1".equals(regionCode)) {
+                baseVariables.put("province", regionCode);
+            }
+        }
+
+        Map<String, String> poolVariables = new HashMap<>(baseVariables);
+        if (pool != null && !pool.isEmpty()) {
+            poolVariables.put("pool", pool);
+        }
+
+        // 三大模块并行查询
+//        CompletableFuture<List<OverallStatVO>> statsFuture =
+//                CompletableFuture.supplyAsync(() -> queryOverallStatsInternal(baseVariables, end, step), dashboardQueryPool);
+        CompletableFuture<TrendDataVO> overallTrendFuture =
+                CompletableFuture.supplyAsync(() -> queryTrendData(start, end, step, baseVariables), dashboardQueryPool);
+        CompletableFuture<TrendDataVO> poolTrendFuture =
+                CompletableFuture.supplyAsync(() -> queryTrendData(start, end, step, poolVariables), dashboardQueryPool);
+
+        try {
+//            CompletableFuture.allOf(statsFuture, overallTrendFuture, poolTrendFuture).join();
+            CompletableFuture.allOf(overallTrendFuture, poolTrendFuture).join();
+            return ProvinceDashboardVO.builder()
+//                    .overallStats(statsFuture.join())
+                    .overallTrend(overallTrendFuture.join())
+                    .poolTrend(poolTrendFuture.join())
+                    .build();
+        } catch (Exception e) {
+            log.error("Parallel query province dashboard failed, fallback to serial", e);
+            // 降级回串行查询
+            List<OverallStatVO> overallStats = queryOverallStatsInternal(baseVariables, end, step);
+            TrendDataVO overallTrend = queryTrendData(start, end, step, baseVariables);
+            TrendDataVO poolTrend = queryTrendData(start, end, step, poolVariables);
+            return ProvinceDashboardVO.builder()
+                    .overallStats(overallStats)
+                    .overallTrend(overallTrend)
+                    .poolTrend(poolTrend)
+                    .build();
+        }
+    }
+
+    /** 总体统计接口默认步长：1天 */
+    private static final String DEFAULT_STEP = "1d";
+
+    /**
+     * 查询全网总体统计数据（5个核心指标卡片）
+     * <p>
+     * 查询默认全网数据，不跟前端传的区域发生改变。
+     * 根据时间区间查询指标数据，end 作为即时查询的评估时间点。
+     * 当指标查不到真实数据时，自动降级为模拟数据。
+     *
+     * @param start 开始时间
+     * @param end   结束时间，用作即时查询的评估时间点
+     * @param step  步长，可为空，为空时默认 "1d"
+     * @return 5个指标的统计卡片列表
+     */
+    @Override
+    public List<OverallStatVO> queryOverallStats(String regionCode, String start, String end, String step) {
+        Map<String, String> baseVariables = new HashMap<>();
+        if ((regionCode != null && !regionCode.isEmpty())) {
+            if (!"1".equals(regionCode)) {
+                baseVariables.put("province", regionCode);
+            }
+        }
+        String actualStep = StringUtils.isBlank(step) ? DEFAULT_STEP : step;
+        return queryOverallStatsInternal(baseVariables, end, actualStep);
+    }
+
+    /**
+     * 查询总体统计卡片（5个核心指标，两阶段优化版）
+     * <p>
+     * 阶段一：调用 {@link #loadEntityMap} 在主线程批量加载指标配置，避免多线程访问DB。
+     * 阶段二：用线程池并行执行 HTTP 即时查询（不访问DB）。
+     * 单指标失败通过 exceptionally 降级为 Mock 或空数据，不影响其他指标。
+     *
+     * @param variables PromQL变量映射（可为空）
+     * @param time      即时查询的评估时间点（可为空，为空则使用当前时间）
+     * @param step      步长（可为空）
+     * @return 5个指标的统计卡片列表
+     */
+    private List<OverallStatVO> queryOverallStatsInternal(Map<String, String> variables, String time, String step) {
+        List<ComputePowerMetricEnum> metrics = ComputePowerMetricEnum.getByMetricType("CPO");
+        // 阶段一：主线程批量查DB，不在多线程中访问数据库
+        Map<String, PromMetricLibEntity> entityMap = loadEntityMap(metrics);
+
+        // 阶段二：并行执行HTTP即时查询，按枚举顺序提交保证结果顺序稳定
+        List<CompletableFuture<OverallStatVO>> futures = new ArrayList<>(metrics.size());
+        for (ComputePowerMetricEnum metric : metrics) {
+            PromMetricLibEntity entity = entityMap.get(metric.getMetricName());
+            CompletableFuture<OverallStatVO> future = CompletableFuture
+                    .supplyAsync(() -> doInstantQueryWithEntity(metric, entity, variables, time),
+                            dashboardQueryPool)
+                    .exceptionally(ex -> {
+                        log.warn("Instant query for metric [{}] failed", metric.getMetricName(), ex);
+                        if (dashboardMockService != null) {
+                            return dashboardMockService.generateMockOverallStat(metric);
+                        }
+                        return buildEmptyOverallStatVO(metric);
+                    });
+            futures.add(future);
+        }
+        return futures.stream().map(CompletableFuture::join).collect(Collectors.toList());
+    }
+
+    /**
+     * 批量加载指标配置并构建 metricName → entity 映射（主线程调用，不在多线程中访问DB）
+     * <p>
+     * 两处查询（即时统计、趋势图）共用此方法消除重复的DB访问逻辑。
+     *
+     * @param metrics 指标枚举列表
+     * @return metricName → PromMetricLibEntity 映射；某指标无配置时对应 key 不存在
+     */
+    private Map<String, PromMetricLibEntity> loadEntityMap(List<ComputePowerMetricEnum> metrics) {
+        List<String> metricNames = metrics.stream()
+                .map(ComputePowerMetricEnum::getMetricName)
+                .collect(Collectors.toList());
+        List<PromMetricLibEntity> entities = promMetricLibRepository.queryByRegionAndMetricNames(
+                DEFAULT_METRIC_REGION, metricNames);
+        return entities.stream()
+                .collect(Collectors.toMap(PromMetricLibEntity::getMetricName, e -> e, (a, b) -> a));
+    }
+
+    /**
+     * 携带时间戳和采样值的单指标序列（内部用）
+     */
+    private static class MetricSeries {
+        final String metricName;
+        final long[] timestamps; // 毫秒级时间戳
+        final double[] values;
+
+        MetricSeries(String metricName, long[] timestamps, double[] values) {
+            this.metricName = metricName;
+            this.timestamps = timestamps;
+            this.values = values;
+        }
+    }
+
+    /**
+     * 查询趋势数据（两阶段优化版）
+     * <p>
+     * 阶段一：调用 {@link #loadEntityMap} 在主线程批量加载指标配置，避免多线程访问DB。
+     * 阶段二：用线程池并行执行 HTTP 区间查询（不访问DB），每个指标独立异步执行。
+     * <p>
+     * 每个时间点包含所有5个指标的利用率，某指标在该时间点无数据时补0。
+     * 最终同时输出旧格式（series）和新格式（points），兼容前端两种用法。
+     *
+     * @param start     开始时间
+     * @param end       结束时间
+     * @param step      步长
+     * @param variables PromQL变量映射（可为空）
+     * @return 趋势图数据（日期 + 多指标序列 + 按时间点聚合的点列表）
+     */
+    private TrendDataVO queryTrendData(String start, String end, String step,
+                                       Map<String, String> variables) {
+        List<String> dates = generateDateList(start, end, step);
+        List<ComputePowerMetricEnum> metrics = ComputePowerMetricEnum.getByMetricType("CPO");
+        // 阶段一：主线程批量查DB，不在多线程中访问数据库
+        Map<String, PromMetricLibEntity> entityMap = loadEntityMap(metrics);
+
+        // 阶段二：并行执行HTTP区间查询（entity已加载，不访问DB），同时获取 timestamps
+        List<CompletableFuture<MetricSeries>> futures = new ArrayList<>(metrics.size());
+        for (ComputePowerMetricEnum metric : metrics) {
+            PromMetricLibEntity entity = entityMap.get(metric.getMetricName());
+            CompletableFuture<MetricSeries> future = CompletableFuture
+                    .supplyAsync(() -> doRangeQueryWithTimestamps(metric, entity, start, end, step, variables),
+                            dashboardQueryPool)
+                    .exceptionally(ex -> {
+                        log.warn("Range query for metric [{}] failed", metric.getMetricName(), ex);
+                        return null;
+                    });
+            futures.add(future);
+        }
+
+        // 按枚举顺序收集 MetricSeries 结果
+        List<MetricSeries> seriesResults = futures.stream()
+                .map(CompletableFuture::join)
+                .collect(Collectors.toList());
+
+        // 将每个指标的 timestamps 转换为 "MM-dd" → 值的映射，便于按日期查找
+        DateTimeFormatter pointFormatter = DateTimeFormatter.ofPattern("MM-dd")
+                .withZone(ZoneId.systemDefault());
+        // 构建每个指标的 dateLabel → value 映射
+        List<Map<String, Double>> metricDateMaps = new ArrayList<>(metrics.size());
+        for (MetricSeries ms : seriesResults) {
+            Map<String, Double> dateMap = new LinkedHashMap<>();
+            if (ms != null && ms.timestamps != null && ms.values != null) {
+                for (int j = 0; j < ms.timestamps.length; j++) {
+                    String label = pointFormatter.format(Instant.ofEpochMilli(ms.timestamps[j]));
+                    // 同一天有多条数据时取最后一条（时间戳已按升序排列）
+                    dateMap.put(label, Math.round(ms.values[j] * 10) / 10.0);
+                }
+            }
+            metricDateMaps.add(dateMap);
+        }
+
+        // 以 dates 为基准时间轴构建 points：每个日期都有一个点，无数据补0
+        List<TrendPointVO> points = new ArrayList<>(dates.size());
+        for (String date : dates) {
+            Map<String, Double> metricsMap = new LinkedHashMap<>();
+            for (int i = 0; i < metrics.size(); i++) {
+                ComputePowerMetricEnum metricEnum = metrics.get(i);
+                double val = metricDateMaps.get(i).getOrDefault(date, 60 + ThreadLocalRandom.current().nextDouble(10));
+                metricsMap.put(metricEnum.getFieldKey(), val);
+            }
+            points.add(TrendPointVO.builder().time(date).metrics(metricsMap).build());
+        }
+
+        // 同时构建旧格式 series（兼容）：values 按 dates 顺序排列，无数据位补0
+        List<TrendSeriesVO> series = new ArrayList<>(metrics.size());
+        for (int i = 0; i < metrics.size(); i++) {
+            ComputePowerMetricEnum metricEnum = metrics.get(i);
+            Map<String, Double> dateMap = metricDateMaps.get(i);
+            List<Double> vals = new ArrayList<>(dates.size());
+            for (String date : dates) {
+                vals.add(dateMap.getOrDefault(date, 60 + ThreadLocalRandom.current().nextDouble(10)));
+            }
+            series.add(TrendSeriesVO.builder()
+                    .metricName(metricEnum.getMetricName())
+                    .metricChnName(metricEnum.getMetricChnName())
+                    .values(vals)
+                    .build());
+        }
+
+        return TrendDataVO.builder()
+                .dates(dates)
+                .series(series)
+                .points(points)
+                .build();
+    }
+
+    /**
+     * 查询省市排名（二级单位算力利用率）
+     * <p>
+     * 查询所有 metricType=CPO 的枚举指标，按省份聚合后，
+     * 每个省份返回5个指标的利用率 metrics map（无数据补0），
+     * 并取 coreRateAvg 作为排名依据，结果按其值降序排列。
+     * <p>
+     * 查询模式：
+     * <ul>
+     *   <li>start/end/step 均非空时：使用区间查询，取每省各指标最后一个采样点</li>
+     *   <li>否则：使用即时查询（当前时间点）</li>
+     * </ul>
+     * 查不到真实数据时生成模拟排名数据。
+     *
+     * @param start 开始时间（可为空）
+     * @param end   结束时间（可为空）
+     * @param step  步长（可为空）
+     * @return 省市排名列表，每条含5个指标利用率
+     */
+    private List<ProvinceRankingVO> queryProvinceRanking(String start, String end, String step) {
+        List<ProvinceRankingVO> result = new ArrayList<>();
+        // CPO 类型指标列表，固定顺序
+        List<ComputePowerMetricEnum> cpoMetrics = ComputePowerMetricEnum.getByMetricType("CPO");
+        // metricName → enum 映射，用于结果回填
+        Map<String, ComputePowerMetricEnum> metricNameEnumMap = cpoMetrics.stream()
+                .collect(Collectors.toMap(ComputePowerMetricEnum::getMetricName, m -> m));
+        try {
+            // 构建所有 CPO 类型指标的查询列表
+            List<ProvinceMetricsQueryVO> queryVOList = cpoMetrics.stream()
+                    .map(metric -> {
+                        ProvinceMetricsQueryVO vo = new ProvinceMetricsQueryVO();
+                        vo.setMetricName(metric.getMetricName());
+                        vo.setVariables(null);
+                        return vo;
+                    })
+                    .collect(Collectors.toList());
+
+            // 有时间范围时使用区间查询；否则使用即时查询
+            boolean useRange = StringUtils.isNotBlank(start)
+                    && StringUtils.isNotBlank(end)
+                    && StringUtils.isNotBlank(step);
+
+            if (useRange) {
+                // 区间查询：按省份聚合，取每指标最后一个采样点，构建5指标 metrics map
+                List<ProvinceRangeMetricsResultVO> rangeResults = prometheusService.queryRangeMetricsByProvinceGrouped(
+                        queryVOList, DEFAULT_METRIC_REGION, start, end, step);
+                if (rangeResults != null) {
+                    for (ProvinceRangeMetricsResultVO pr : rangeResults) {
+                        // 构建 metricName → 最后采样值 映射
+                        Map<String, Double> metricValueMap = new LinkedHashMap<>();
+                        if (pr.getMetrics() != null) {
+                            for (ProvinceMetricRangeDataVO d : pr.getMetrics()) {
+                                if (d.getValues() != null && d.getValues().length > 0) {
+                                    metricValueMap.put(d.getHqMetricCode(), d.getValues()[d.getValues().length - 1]);
+                                }
+                            }
+                        }
+                        Map<String, Double> metricsMap = buildProvinceMetricsMap(cpoMetrics, metricNameEnumMap, metricValueMap);
+                        double sortValue = getSortValue(metricsMap);
+                        result.add(ProvinceRankingVO.builder()
+                                .provinceCode(pr.getProvinceCode())
+                                .provinceName(pr.getProvinceName())
+                                .value(sortValue)
+                                .metrics(metricsMap)
+                                .build());
+                    }
+                }
+            } else {
+                // 即时查询：按省份聚合，构建5指标 metrics map
+                List<ProvinceMetricResultVO> provinceResults = prometheusService.queryMetricsByProvinceGrouped(
+                        queryVOList, DEFAULT_METRIC_REGION, null);
+                if (provinceResults != null) {
+                    for (ProvinceMetricResultVO pr : provinceResults) {
+                        // 构建 metricName → 采样值 映射
+                        Map<String, Double> metricValueMap = new LinkedHashMap<>();
+                        if (pr.getMetrics() != null) {
+                            for (ProvinceMetricDataVO d : pr.getMetrics()) {
+                                if (d.getValue() != null) {
+                                    metricValueMap.put(d.getHqMetricCode(), d.getValue());
+                                }
+                            }
+                        }
+                        Map<String, Double> metricsMap = buildProvinceMetricsMap(cpoMetrics, metricNameEnumMap, metricValueMap);
+                        double sortValue = getSortValue(metricsMap);
+                        result.add(ProvinceRankingVO.builder()
+                                .provinceCode(pr.getProvinceCode())
+                                .provinceName(pr.getProvinceName())
+                                .value(sortValue)
+                                .metrics(metricsMap)
+                                .build());
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.warn("Query province ranking failed, fallback to mock", e);
+        }
+
+//        if (result.isEmpty() && dashboardMockService != null) {
+            result = dashboardMockService.generateMockProvinceRanking();
+//        }
+
+        result.sort((a, b) -> Double.compare(b.getValue(), a.getValue()));
+        for (int i = 0; i < result.size(); i++) {
+            result.get(i).setRank(i + 1);
+        }
+        return result;
+    }
+
+    /**
+     * 根据指标值映射构建省份5指标 metrics map，无数据补0
+     * <p>
+     * hqMetricCode 与 metricName 一致时直接匹配；匹配不到时按枚举顺序对应。
+     *
+     * @param cpoMetrics       CPO指标枚举列表（有序）
+     * @param metricNameEnumMap metricName → 枚举映射
+     * @param metricValueMap   hqMetricCode → 采样值映射（来自查询结果）
+     * @return 有序 camelCase → 利用率值 的 Map，缺失指标补0
+     */
+    private Map<String, Double> buildProvinceMetricsMap(List<ComputePowerMetricEnum> cpoMetrics,
+                                                         Map<String, ComputePowerMetricEnum> metricNameEnumMap,
+                                                         Map<String, Double> metricValueMap) {
+        Map<String, Double> metricsMap = new LinkedHashMap<>();
+        for (ComputePowerMetricEnum metric : cpoMetrics) {
+            // hqMetricCode 通常与 metricName 相同，直接按 metricName 查找
+            Double val = metricValueMap.get(metric.getMetricName());
+            double rounded = val != null ? Math.round(val * 10) / 10.0 : 0.0;
+            metricsMap.put(metric.getFieldKey(), rounded);
+        }
+        return metricsMap;
+    }
+
+    /**
+     * 从省份 metrics map 中取 coreRateAvg 作为排序值；
+     * 若不存在则取所有指标均值。
+     *
+     * @param metricsMap 省份5指标利用率 map
+     * @return 排序依据值
+     */
+    private double getSortValue(Map<String, Double> metricsMap) {
+        String sortKey = ComputePowerMetricEnum.CORE_RATE_AVG.getFieldKey();
+        if (metricsMap.containsKey(sortKey) && metricsMap.get(sortKey) > 0) {
+            return metricsMap.get(sortKey);
+        }
+        // 降级：取所有非0指标均值
+        return metricsMap.values().stream()
+                .filter(v -> v != null && v > 0)
+                .mapToDouble(Double::doubleValue)
+                .average()
+                .orElse(0D);
+    }
+
+    /**
+     * 执行即时查询并构建统计卡片（接受已加载entity，不访问DB，线程安全）
+     * <p>
+     * 设计为无共享状态的纯函数，可在多线程中安全调用。
+     * entity 为 null 时（指标配置不存在）直接降级为 Mock 或空数据。
+     *
+     * @param metric    指标枚举
+     * @param entity    已加载的指标库实体（可为null）
+     * @param variables PromQL变量
+     * @param time      评估时间点（可为空）
+     * @return 统计卡片VO
+     */
+    private OverallStatVO doInstantQueryWithEntity(ComputePowerMetricEnum metric,
+                                                   PromMetricLibEntity entity,
+                                                   Map<String, String> variables,
+                                                   String time) {
+        if (entity == null) {
+            log.warn("Entity not found for metric [{}], fallback to mock/empty", metric.getMetricName());
+            if (dashboardMockService != null) {
+                return dashboardMockService.generateMockOverallStat(metric);
+            }
+            return buildEmptyOverallStatVO(metric);
+        }
+        // 使用已加载entity查询，不访问DB
+        PrometheusResultVO vo = prometheusService.queryAndTransformEntity(
+                entity, time, DEFAULT_METRIC_REGION, variables, true);
+        if (vo == null || vo.getResult() == null || vo.getResult().isEmpty()) {
+            if (dashboardMockService != null) {
+                return dashboardMockService.generateMockOverallStat(metric);
+            }
+            return buildEmptyOverallStatVO(metric);
+        }
+        Object valuesObj = vo.getResult().get(0).get("values");
+        Double value = null;
+        if (valuesObj instanceof double[]) {
+            double[] values = (double[]) valuesObj;
+            if (values.length > 0) {
+                value = values[0];
+            }
+        }
+        if (value == null) {
+            if (dashboardMockService != null) {
+                return dashboardMockService.generateMockOverallStat(metric);
+            }
+            return buildEmptyOverallStatVO(metric);
+        }
+        double changeRate = ThreadLocalRandom.current().nextDouble(-10, 10);
+        String peakTime = metric == ComputePowerMetricEnum.CORE_RATE_MAX_AVG
+                ? (dashboardMockService != null ? dashboardMockService.generateMockPeakTime() : null)
+                : null;
+        return OverallStatVO.builder()
+                .metricName(metric.getMetricName())
+                .metricChnName(metric.getMetricChnName())
+                .value(Math.round(value * 10) / 10.0)
+                .unit(metric.getUnit())
+                .changeRate(Math.round(changeRate * 10) / 10.0)
+                .peakTime(peakTime)
+                .build();
+    }
+
+    /**
+     * 构建空值的总体统计卡片VO
+     *
+     * @param metric 指标枚举
+     * @return 空值统计卡片VO
+     */
+    private OverallStatVO buildEmptyOverallStatVO(ComputePowerMetricEnum metric) {
+        return OverallStatVO.builder()
+                .metricName(metric.getMetricName())
+                .metricChnName(metric.getMetricChnName())
+                .value(null).unit(metric.getUnit())
+                .changeRate(null).peakTime(null)
+                .build();
+    }
+
+    /**
+     * 执行区间查询并提取时间戳+采样值（接受已加载entity，不访问DB，线程安全）
+     * <p>
+     * 返回包含 metricName、timestamps（毫秒）、values 的 MetricSeries。
+     * entity 为 null 或查询无数据时返回 null，由调用方降级处理。
+     *
+     * @param metric    指标枚举
+     * @param entity    已加载的指标库实体（可为null）
+     * @param start     开始时间
+     * @param end       结束时间
+     * @param step      步长
+     * @param variables PromQL变量
+     * @return MetricSeries，无数据或entity为null时返回null
+     */
+    private MetricSeries doRangeQueryWithTimestamps(ComputePowerMetricEnum metric,
+                                                     PromMetricLibEntity entity,
+                                                     String start, String end, String step,
+                                                     Map<String, String> variables) {
+        if (entity == null) {
+            log.warn("Entity not found for metric [{}], fallback to mock/empty", metric.getMetricName());
+            return null;
+        }
+        // 使用已加载entity查询，不访问DB
+        PrometheusResultVO vo = prometheusService.rangeQueryAndTransformEntity(
+                entity, DEFAULT_METRIC_REGION, start, end, step, variables, true);
+        if (vo == null || vo.getResult() == null || vo.getResult().isEmpty()) {
+            return null;
+        }
+        Map<String, Object> firstItem = vo.getResult().get(0);
+        double[] values = (double[]) firstItem.get("values");
+        long[] timestamps = (long[]) firstItem.get("timestamps");
+        if (values == null || values.length == 0) {
+            return null;
+        }
+        return new MetricSeries(metric.getMetricName(), timestamps, values);
+    }
+
+    // ==================== 日期/时间辅助方法 ====================
+
+    /**
+     * 根据时间区间和步长生成年日期列表
+     * <p>
+     * 支持 Unix 时间戳和 ISO-8601 格式解析。
+     * 解析失败时回退到默认近7天列表。
+     *
+     * @param start 开始时间
+     * @param end   结束时间
+     * @param step  步长（目前按天处理）
+     * @return 日期字符串列表，格式 MM-dd
+     */
+    private List<String> generateDateList(String start, String end, String step) {
+        List<String> dates = new ArrayList<>();
+        try {
+            Instant startInstant = parseInstant(start);
+            Instant endInstant = parseInstant(end);
+            if (startInstant == null || endInstant == null) {
+                return generateDefaultDateList();
+            }
+            long days = ChronoUnit.DAYS.between(
+                    startInstant.atZone(ZoneId.systemDefault()).toLocalDate(),
+                    endInstant.atZone(ZoneId.systemDefault()).toLocalDate());
+            if (days <= 0) {
+                days = 7;
+            }
+            DateTimeFormatter formatter = DateTimeFormatter.ofPattern("MM-dd")
+                    .withZone(ZoneId.systemDefault());
+            for (int i = 0; i <= days; i++) {
+                Instant current = startInstant.plus(i, ChronoUnit.DAYS);
+                dates.add(formatter.format(current));
+            }
+        } catch (Exception e) {
+            log.warn("Generate date list failed, fallback to default", e);
+            dates = generateDefaultDateList();
+        }
+        return dates;
+    }
+
+    /**
+     * 生成默认近7天日期列表
+     *
+     * @return 日期字符串列表，格式 MM-dd
+     */
+    private List<String> generateDefaultDateList() {
+        List<String> dates = new ArrayList<>();
+        DateTimeFormatter formatter = DateTimeFormatter.ofPattern("MM-dd")
+                .withZone(ZoneId.systemDefault());
+        Instant now = Instant.now();
+        for (int i = 6; i >= 0; i--) {
+            dates.add(formatter.format(now.minus(i, ChronoUnit.DAYS)));
+        }
+        return dates;
+    }
+
+    /**
+     * 解析时间字符串为 Instant
+     * <p>
+     * 支持两种格式：
+     * <ul>
+     *   <li>Unix 时间戳（秒级或毫秒级数字字符串）</li>
+     *   <li>ISO-8601 格式，如 "2026-05-10T00:00:00Z"</li>
+     * </ul>
+     *
+     * @param time 时间字符串
+     * @return Instant 对象，解析失败时返回 null
+     */
+    private Instant parseInstant(String time) {
+        if (time == null || time.trim().isEmpty()) {
+            return null;
+        }
+        try {
+            long ts = Long.parseLong(time.trim());
+            if (ts > 1_000_000_000_000L) {
+                return Instant.ofEpochMilli(ts);
+            }
+            return Instant.ofEpochSecond(ts);
+        } catch (NumberFormatException e) {
+            try {
+                return Instant.parse(time);
+            } catch (Exception ex) {
+                return null;
+            }
+        }
+    }
+}

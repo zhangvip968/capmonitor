@@ -169,6 +169,27 @@ public class PrometheusService {
     }
 
     /**
+     * 查询单个指标并替换指标名称和标签名称（即时查询，可选数据源）
+     *
+     * @param metricName         指标英文名称
+     * @param regionCode         网省编码
+     * @param time               查询时间戳（可选）
+     * @param variables          PromQL变量映射（可为空）
+     * @param useVictoriaMetrics true-查询VictoriaMetrics，false-查询Prometheus
+     * @return 替换后的查询结果，无数据时返回null
+     */
+    public PrometheusResultVO queryWithMetricTransform(String metricName, String regionCode,
+                                                       String time, Map<String, String> variables,
+                                                       boolean useVictoriaMetrics) {
+        PromMetricLibEntity entity = promMetricLibRepository.queryByRegionAndMetricName(regionCode, metricName);
+        if (entity == null) {
+            log.warn("Metric config not found, metricName={}, region={}", metricName, regionCode);
+            return null;
+        }
+        return queryAndTransformEntity(entity, time, regionCode, variables, useVictoriaMetrics);
+    }
+
+    /**
      * 查询并替换指标名称和标签名称（区间查询，无变量替换）
      * <p>
      * 兼容旧接口，不传入 variables 时等效于 variables=null。
@@ -207,6 +228,30 @@ public class PrometheusService {
             return null;
         }
         return rangeQueryAndTransformEntity(entity, regionCode, start, end, step, variables);
+    }
+
+    /**
+     * 查询并替换指标名称和标签名称（区间查询，可选数据源）
+     *
+     * @param metricName         指标英文名称
+     * @param regionCode         网省编码
+     * @param start              开始时间
+     * @param end                结束时间
+     * @param step               步长
+     * @param variables          PromQL变量映射（可为空）
+     * @param useVictoriaMetrics true-查询VictoriaMetrics，false-查询Prometheus
+     * @return 替换后的查询结果，无数据时返回null
+     */
+    public PrometheusResultVO rangeQueryWithMetricTransform(String metricName, String regionCode,
+                                                            String start, String end, String step,
+                                                            Map<String, String> variables,
+                                                            boolean useVictoriaMetrics) {
+        PromMetricLibEntity entity = promMetricLibRepository.queryByRegionAndMetricName(regionCode, metricName);
+        if (entity == null) {
+            log.warn("Metric config not found, metricName={}, region={}", metricName, regionCode);
+            return null;
+        }
+        return rangeQueryAndTransformEntity(entity, regionCode, start, end, step, variables, useVictoriaMetrics);
     }
 
     // ==================== 批量查询 ====================
@@ -511,6 +556,13 @@ public class PrometheusService {
         //    匹配 ,key="...$var..." 格式（前面的逗号也要去掉）
         resolved = resolved.replaceAll(",\\s*\\w+=\"[^\"]*\\$[a-zA-Z_][^\"]*\"", "");
 
+//        // 2. 清理未解析的变量：将值中包含 $variable 或 ${variable} 占位符的部分替换为 .*
+//        //    如 province="$province" → province=".*"，保留标签过滤器但匹配任意值
+//        //    替换 ${var} 格式的占位符为 .*
+//        resolved = resolved.replaceAll("\\$\\{[a-zA-Z_][a-zA-Z0-9_]*\\}", ".*");
+//        //    替换 $var 格式的占位符为 .*（确保只替换完整变量名）
+//        resolved = resolved.replaceAll("\\$[a-zA-Z_][a-zA-Z0-9_]*(?![a-zA-Z0-9_])", ".*");
+
         // 3. 清理花括号中的残留分隔符
         resolved = resolved.replaceAll("\\{\\s*,", "{");
         resolved = resolved.replaceAll(",\\s*\\}", "}");
@@ -724,9 +776,7 @@ public class PrometheusService {
     }
 
     /**
-     * 即时查询单个实体指标并转换（核心公共方法）
-     * <p>
-     * 完整流程：替换PromQL变量→查询Prometheus→替换指标名/标签名
+     * 即时查询单个实体指标并转换（默认从Prometheus查询）
      *
      * @param entity     指标库实体
      * @param time       查询时间戳（可选）
@@ -735,27 +785,49 @@ public class PrometheusService {
      * @return 转换后的查询结果，查询无数据时返回null
      */
     public PrometheusResultVO queryAndTransformEntity(PromMetricLibEntity entity, String time,
-                                                        String regionCode, Map<String, String> variables) {
+                                                      String regionCode, Map<String, String> variables) {
+        return queryAndTransformEntity(entity, time, regionCode, variables, false);
+    }
+
+    /**
+     * 即时查询单个实体指标并转换（可选数据源）
+     * <p>
+     * 完整流程：替换PromQL变量→查询（Prometheus或VictoriaMetrics）→替换指标名/标签名
+     *
+     * @param entity               指标库实体
+     * @param time                 查询时间戳（可选）
+     * @param regionCode           网省编码（用于日志）
+     * @param variables            PromQL变量映射（可为空）
+     * @param useVictoriaMetrics   true-查询VictoriaMetrics，false-查询Prometheus
+     * @return 转换后的查询结果，查询无数据时返回null
+     */
+    public PrometheusResultVO queryAndTransformEntity(PromMetricLibEntity entity, String time,
+                                                      String regionCode, Map<String, String> variables,
+                                                      boolean useVictoriaMetrics) {
         String resolvedPromql = resolvePromqlVariables(entity.getPromql(), variables);
-        log.info("Resolved PromQL: metricName={}, original={}, resolved={}",
-                entity.getMetricName(), entity.getPromql(), resolvedPromql);
+        log.info("Resolved PromQL: metricName={}, original={}, resolved={}, source={}",
+                entity.getMetricName(), entity.getPromql(), resolvedPromql,
+                useVictoriaMetrics ? "VictoriaMetrics" : "Prometheus");
 
         PrometheusQueryVO queryVO = PrometheusQueryVO.builder()
                 .query(resolvedPromql).time(time).build();
-        PrometheusResultVO resultVO = prometheusRepository.query(queryVO);
+        // 根据参数选择数据源
+        PrometheusResultVO resultVO = useVictoriaMetrics
+                ? prometheusRepository.queryVictoriaMetrics(queryVO)
+                : prometheusRepository.query(queryVO);
         if (resultVO == null || !DashboardConstant.SUCCESS.equals(resultVO.getStatus())
                 || resultVO.getResult() == null || resultVO.getResult().isEmpty()) {
             log.warn("Query failed or no data, metricName={}, region={}", entity.getMetricName(), regionCode);
             return null;
         }
-
+        log.info("Query success, metricName={}, region={}, time={}, data={}", entity.getMetricName(), regionCode, time, resultVO);
         return transformResult(resultVO, entity.getHqMetricCode(), entity.getLabelNameMap());
     }
 
     /**
-     * 区间查询单个实体指标并转换（核心公共方法）
+     * 区间查询单个实体指标并转换（默认从Prometheus查询）
      * <p>
-     * 完整流程：替换PromQL变量→区间查询Prometheus→替换指标名/标签名
+     * 接受已加载的实体，不访问数据库，可在多线程中安全调用。
      *
      * @param entity     指标库实体
      * @param regionCode 网省编码（用于日志）
@@ -765,16 +837,42 @@ public class PrometheusService {
      * @param variables  PromQL变量映射（可为空）
      * @return 转换后的查询结果，查询无数据时返回null
      */
-    private PrometheusResultVO rangeQueryAndTransformEntity(PromMetricLibEntity entity, String regionCode,
-                                                             String start, String end, String step,
-                                                             Map<String, String> variables) {
+    public PrometheusResultVO rangeQueryAndTransformEntity(PromMetricLibEntity entity, String regionCode,
+                                                           String start, String end, String step,
+                                                           Map<String, String> variables) {
+        return rangeQueryAndTransformEntity(entity, regionCode, start, end, step, variables, false);
+    }
+
+    /**
+     * 区间查询单个实体指标并转换（可选数据源）
+     * <p>
+     * 完整流程：替换PromQL变量→区间查询（Prometheus或VictoriaMetrics）→替换指标名/标签名。
+     * 接受已加载的实体，不访问数据库，可在多线程中安全调用。
+     *
+     * @param entity               指标库实体
+     * @param regionCode           网省编码（用于日志）
+     * @param start                开始时间
+     * @param end                  结束时间
+     * @param step                 步长
+     * @param variables            PromQL变量映射（可为空）
+     * @param useVictoriaMetrics   true-查询VictoriaMetrics，false-查询Prometheus
+     * @return 转换后的查询结果，查询无数据时返回null
+     */
+    public PrometheusResultVO rangeQueryAndTransformEntity(PromMetricLibEntity entity, String regionCode,
+                                                            String start, String end, String step,
+                                                            Map<String, String> variables,
+                                                            boolean useVictoriaMetrics) {
         String resolvedPromql = resolvePromqlVariables(entity.getPromql(), variables);
-        log.info("Resolved PromQL: metricName={}, original={}, resolved={}",
-                entity.getMetricName(), entity.getPromql(), resolvedPromql);
+        log.info("Resolved PromQL: metricName={}, original={}, resolved={}, source={}",
+                entity.getMetricName(), entity.getPromql(), resolvedPromql,
+                useVictoriaMetrics ? "VictoriaMetrics" : "Prometheus");
 
         PrometheusRangeQueryVO rangeQueryVO = PrometheusRangeQueryVO.builder()
                 .query(resolvedPromql).start(start).end(end).step(step).build();
-        PrometheusResultVO resultVO = prometheusRepository.queryRange(rangeQueryVO);
+        // 根据参数选择数据源
+        PrometheusResultVO resultVO = useVictoriaMetrics
+                ? prometheusRepository.queryRangeVictoriaMetrics(rangeQueryVO)
+                : prometheusRepository.queryRange(rangeQueryVO);
         if (resultVO == null || !DashboardConstant.SUCCESS.equals(resultVO.getStatus())) {
             log.warn("Range query failed, metricName={}, region={}", entity.getMetricName(), regionCode);
             return null;
@@ -962,24 +1060,9 @@ public class PrometheusService {
     public List<ProvinceMetricResultVO> queryMetricsByProvinceGrouped(
             List<ProvinceMetricsQueryVO> queryVOList, String region, String time) {
 
-        // Step 1: 从DB匹配每个指标的配置
-        List<PromMetricLibEntity> entities = new ArrayList<>();
-        for (ProvinceMetricsQueryVO provinceMetricsQueryVO : queryVOList) {
-            String metricName = provinceMetricsQueryVO.getMetricName();
-            if (metricName == null || metricName.trim().isEmpty()) {
-                continue;
-            }
-            Map<String, String> variables = provinceMetricsQueryVO.getVariables();
-            PromMetricLibEntity entity = promMetricLibRepository.queryByRegionAndMetricName(region, metricName);
-            if (entity == null) {
-                log.warn("Metric config not found, metricName={}, region={}", metricName, region);
-                continue;
-            }
-            entity.setVariables(variables);
-            entities.add(entity);
-        }
+        // Step 1: 批量查询DB并关联 variables
+        List<PromMetricLibEntity> entities = resolveMetricEntities(queryVOList, region);
         if (entities.isEmpty()) {
-            log.warn("No metric config found for any of the requested metrics, region={}", region);
             return Collections.emptyList();
         }
 
@@ -1101,23 +1184,9 @@ public class PrometheusService {
             return Collections.emptyList();
         }
 
-        // Step 1: 从DB匹配每个指标的配置
-        List<PromMetricLibEntity> entities = new ArrayList<>();
-        for (ProvinceMetricsQueryVO queryVO : queryVOList) {
-            String metricName = queryVO.getMetricName();
-            if (metricName == null || metricName.trim().isEmpty()) {
-                continue;
-            }
-            PromMetricLibEntity entity = promMetricLibRepository.queryByRegionAndMetricName(region, metricName);
-            if (entity == null) {
-                log.warn("Metric config not found, metricName={}, region={}", metricName, region);
-                continue;
-            }
-            entity.setVariables(queryVO.getVariables());
-            entities.add(entity);
-        }
+        // Step 1: 批量查询DB并关联 variables
+        List<PromMetricLibEntity> entities = resolveMetricEntities(queryVOList, region);
         if (entities.isEmpty()) {
-            log.warn("No metric config found for any of the requested metrics, region={}", region);
             return Collections.emptyList();
         }
 
@@ -1296,6 +1365,56 @@ public class PrometheusService {
                 return new MetricQueryTaskResult(entity, null, false);
             }
         }, collectPool);
+    }
+
+    /**
+     * 批量查询指标配置并关联 variables
+     * <p>
+     * 从请求中收集有效指标名，一次批量查询数据库获取 PromQL 等配置，
+     * 将每个 queryVO 的 variables 关联到对应的 entity。
+     * 未匹配到的指标名会打 warn 日志。
+     *
+     * @param queryVOList 用户请求的指标列表（含 metricName + variables）
+     * @param region      网省编码
+     * @return 已关联 variables 的指标配置实体列表，无匹配时返回空列表
+     */
+    private List<PromMetricLibEntity> resolveMetricEntities(
+            List<ProvinceMetricsQueryVO> queryVOList, String region) {
+
+        // Step 1: 收集有效指标名，建立 metricName → variables 映射
+        Map<String, Map<String, String>> metricVariablesMap = new LinkedHashMap<>();
+        for (ProvinceMetricsQueryVO queryVO : queryVOList) {
+            String metricName = queryVO.getMetricName();
+            if (metricName == null || metricName.trim().isEmpty()) {
+                continue;
+            }
+            metricVariablesMap.put(metricName.trim(), queryVO.getVariables());
+        }
+        if (metricVariablesMap.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        // Step 2: 批量查询DB
+        List<String> metricNames = new ArrayList<>(metricVariablesMap.keySet());
+        List<PromMetricLibEntity> entities = promMetricLibRepository.queryByRegionAndMetricNames(region, metricNames);
+
+        // 未匹配到的指标打warn日志
+        Set<String> foundNames = entities.stream().map(PromMetricLibEntity::getMetricName).collect(Collectors.toSet());
+        for (String name : metricNames) {
+            if (!foundNames.contains(name)) {
+                log.warn("Metric config not found, metricName={}, region={}", name, region);
+            }
+        }
+        if (entities.isEmpty()) {
+            log.warn("No metric config found for any of the requested metrics, region={}", region);
+            return Collections.emptyList();
+        }
+
+        // Step 3: 关联 variables
+        for (PromMetricLibEntity entity : entities) {
+            entity.setVariables(metricVariablesMap.get(entity.getMetricName()));
+        }
+        return entities;
     }
 
     /**

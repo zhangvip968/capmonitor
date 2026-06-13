@@ -53,4 +53,16 @@
           AND region = #{region}
     </select>
 
+    <!-- 根据区域编码和多个指标名批量查询 -->
+    <select id="queryByRegionAndMetricNames" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM prom_metric_lib
+        WHERE status = 1
+          AND region = #{region}
+          AND metric_name IN
+        <foreach collection="metricNames" item="name" open="(" separator="," close=")">
+            #{name}
+        </foreach>
+    </select>
+
 </mapper>

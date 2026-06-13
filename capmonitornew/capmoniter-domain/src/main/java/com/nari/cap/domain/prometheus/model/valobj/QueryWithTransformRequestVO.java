@@ -1,5 +1,6 @@
 package com.nari.cap.domain.prometheus.model.valobj;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -31,26 +32,15 @@ import java.util.Map;
 @AllArgsConstructor
 public class QueryWithTransformRequestVO {
 
-    /** 指标英文名称，对应 prom_metric_lib 表中的 metric_name */
+    @Schema(description = "指标英文名称，对应 prom_metric_lib 表中的 metric_name", example = "cpu_utilization")
     private String metricName;
 
-    /** 网省编码，如 "all"、"110000"（北京市） */
+    @Schema(description = "网省编码，如 all、110000（北京市）", example = "all")
     private String region;
 
-    /** 查询时间戳（可选），不传时使用Prometheus服务端当前时间 */
+    @Schema(description = "查询时间戳（可选），Unix秒级时间戳，不传时使用Prometheus服务端当前时间")
     private String time;
 
-    /**
-     * PromQL变量映射（可选）
-     * <p>
-     * key为变量名（不含$前缀），value为替换值。
-     * 例如：{"cluster":"prod-cluster", "host_name":"node1|node2"}
-     * <p>
-     * 替换时支持两种格式：
-     * <ul>
-     *   <li>$key - 不带花括号的隐式格式，如 $cluster</li>
-     *   <li>${key} - 带花括号的显式格式，如 ${cluster}</li>
-     * </ul>
-     */
+    @Schema(description = "PromQL变量映射（可选），key为变量名（不含$前缀），value为替换值。例如 {\"cluster\":\"prod-cluster\", \"host_name\":\"node1|node2\"}。替换时支持 $key 和 ${key} 两种格式")
     private Map<String, String> variables;
 }
