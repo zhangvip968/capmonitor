@@ -127,8 +127,10 @@ public class DashboardServiceImpl implements DashboardService {
     @Override
     public ProvinceDashboardVO queryProvinceDashboard(String regionCode, String start, String end, String step, String pool) {
         Map<String, String> baseVariables = new HashMap<>();
-        if (regionCode != null && !regionCode.isEmpty()) {
-            baseVariables.put("province", regionCode);
+        if ((regionCode != null && !regionCode.isEmpty())) {
+            if (!"1".equals(regionCode)) {
+                baseVariables.put("province", regionCode);
+            }
         }
 
         Map<String, String> poolVariables = new HashMap<>(baseVariables);
@@ -184,8 +186,10 @@ public class DashboardServiceImpl implements DashboardService {
     @Override
     public List<OverallStatVO> queryOverallStats(String regionCode, String start, String end, String step) {
         Map<String, String> baseVariables = new HashMap<>();
-        if ((regionCode != null && !regionCode.isEmpty()) || !regionCode.equals("1")) {
-            baseVariables.put("province", regionCode);
+        if ((regionCode != null && !regionCode.isEmpty())) {
+            if (!"1".equals(regionCode)) {
+                baseVariables.put("province", regionCode);
+            }
         }
         String actualStep = StringUtils.isBlank(step) ? DEFAULT_STEP : step;
         return queryOverallStatsInternal(baseVariables, end, actualStep);
