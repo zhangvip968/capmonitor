@@ -909,24 +909,9 @@ public class PrometheusService {
     public List<ProvinceMetricResultVO> queryMetricsByProvinceGrouped(
             List<ProvinceMetricsQueryVO> queryVOList, String region, String time) {
 
-        // Step 1: 从DB匹配每个指标的配置
-        List<PromMetricLibEntity> entities = new ArrayList<>();
-        for (ProvinceMetricsQueryVO provinceMetricsQueryVO : queryVOList) {
-            String metricName = provinceMetricsQueryVO.getMetricName();
-            if (metricName == null || metricName.trim().isEmpty()) {
-                continue;
-            }
-            Map<String, String> variables = provinceMetricsQueryVO.getVariables();
-            PromMetricLibEntity entity = promMetricLibRepository.queryByRegionAndMetricName(region, metricName);
-            if (entity == null) {
-                log.warn("Metric config not found, metricName={}, region={}", metricName, region);
-                continue;
-            }
-            entity.setVariables(variables);
-            entities.add(entity);
-        }
+        // Step 1: 批量查询DB并关联 variables
+        List<PromMetricLibEntity> entities = resolveMetricEntities(queryVOList, region);
         if (entities.isEmpty()) {
-            log.warn("No metric config found for any of the requested metrics, region={}", region);
             return Collections.emptyList();
         }
 
@@ -1048,23 +1033,9 @@ public class PrometheusService {
             return Collections.emptyList();
         }
 
-        // Step 1: 从DB匹配每个指标的配置
-        List<PromMetricLibEntity> entities = new ArrayList<>();
-        for (ProvinceMetricsQueryVO queryVO : queryVOList) {
-            String metricName = queryVO.getMetricName();
-            if (metricName == null || metricName.trim().isEmpty()) {
-                continue;
-            }
-            PromMetricLibEntity entity = promMetricLibRepository.queryByRegionAndMetricName(region, metricName);
-            if (entity == null) {
-                log.warn("Metric config not found, metricName={}, region={}", metricName, region);
-                continue;
-            }
-            entity.setVariables(queryVO.getVariables());
-            entities.add(entity);
-        }
+        // Step 1: 批量查询DB并关联 variables
+        List<PromMetricLibEntity> entities = resolveMetricEntities(queryVOList, region);
         if (entities.isEmpty()) {
-            log.warn("No metric config found for any of the requested metrics, region={}", region);
             return Collections.emptyList();
         }
 
@@ -1243,6 +1214,56 @@ public class PrometheusService {
                 return new MetricQueryTaskResult(entity, null, false);
             }
         }, collectPool);
+    }
+
+    /**
+     * 批量查询指标配置并关联 variables
+     * <p>
+     * 从请求中收集有效指标名，一次批量查询数据库获取 PromQL 等配置，
+     * 将每个 queryVO 的 variables 关联到对应的 entity。
+     * 未匹配到的指标名会打 warn 日志。
+     *
+     * @param queryVOList 用户请求的指标列表（含 metricName + variables）
+     * @param region      网省编码
+     * @return 已关联 variables 的指标配置实体列表，无匹配时返回空列表
+     */
+    private List<PromMetricLibEntity> resolveMetricEntities(
+            List<ProvinceMetricsQueryVO> queryVOList, String region) {
+
+        // Step 1: 收集有效指标名，建立 metricName → variables 映射
+        Map<String, Map<String, String>> metricVariablesMap = new LinkedHashMap<>();
+        for (ProvinceMetricsQueryVO queryVO : queryVOList) {
+            String metricName = queryVO.getMetricName();
+            if (metricName == null || metricName.trim().isEmpty()) {
+                continue;
+            }
+            metricVariablesMap.put(metricName.trim(), queryVO.getVariables());
+        }
+        if (metricVariablesMap.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        // Step 2: 批量查询DB
+        List<String> metricNames = new ArrayList<>(metricVariablesMap.keySet());
+        List<PromMetricLibEntity> entities = promMetricLibRepository.queryByRegionAndMetricNames(region, metricNames);
+
+        // 未匹配到的指标打warn日志
+        Set<String> foundNames = entities.stream().map(PromMetricLibEntity::getMetricName).collect(Collectors.toSet());
+        for (String name : metricNames) {
+            if (!foundNames.contains(name)) {
+                log.warn("Metric config not found, metricName={}, region={}", name, region);
+            }
+        }
+        if (entities.isEmpty()) {
+            log.warn("No metric config found for any of the requested metrics, region={}", region);
+            return Collections.emptyList();
+        }
+
+        // Step 3: 关联 variables
+        for (PromMetricLibEntity entity : entities) {
+            entity.setVariables(metricVariablesMap.get(entity.getMetricName()));
+        }
+        return entities;
     }
 
     /**
