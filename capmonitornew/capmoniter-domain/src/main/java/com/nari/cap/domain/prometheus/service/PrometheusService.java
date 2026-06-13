@@ -9,7 +9,6 @@ import com.nari.cap.domain.prometheus.adapter.repository.IPromMetricLibRepositor
 import com.nari.cap.domain.prometheus.adapter.repository.IPrometheusRepository;
 import com.nari.cap.domain.prometheus.adapter.repository.IVictoriaMetricsRepository;
 import com.nari.cap.domain.prometheus.model.entity.PromMetricLibEntity;
-import com.nari.cap.domain.prometheus.model.proto.MetricQueryTaskResult;
 import com.nari.cap.domain.prometheus.model.valobj.MetricsResultVO;
 import com.nari.cap.domain.prometheus.model.valobj.PrometheusQueryVO;
 import com.nari.cap.domain.prometheus.model.valobj.PrometheusRangeQueryVO;
