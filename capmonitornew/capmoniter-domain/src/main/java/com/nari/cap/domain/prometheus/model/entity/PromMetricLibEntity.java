@@ -94,15 +94,4 @@ public class PromMetricLibEntity {
     private String hqMetricCode;
 
     private Map<String, String> variables;
-
-    /**
-     * 控制参数（非持久化），从 variables 中以 _ 前缀的 key 剥离而来。
-     * <p>
-     * 当前支持的控制参数：
-     * <ul>
-     *   <li>{@code _aggregate=sum} — 将所有省份的值求和，返回单条总计结果</li>
-     * </ul>
-     * 前端在 variables 中传 {@code "_aggregate": "sum"} 即可，不影响 PromQL 解析。
-     */
-    private transient Map<String, String> controlParams;
 }
