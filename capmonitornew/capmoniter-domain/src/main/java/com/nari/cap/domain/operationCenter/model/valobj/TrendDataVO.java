@@ -22,7 +22,7 @@ import java.util.List;
 @AllArgsConstructor
 public class TrendDataVO {
 
-    /** X轴日期列表，如 ["06-03", "06-04", "06-05"] */
+    /** X轴日期/时间列表，如 ["06-03", "2025-12-31", "14:30"] */
     private List<String> dates;
 
     /** 多指标序列列表（按指标分列） */

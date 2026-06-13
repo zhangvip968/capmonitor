@@ -20,7 +20,7 @@ import java.util.Map;
 @AllArgsConstructor
 public class TrendPointVO {
 
-    /** 时间标签，如 "06-03"、"06-03 10:00" */
+    /** 时间标签，如 "06-03"、"2025-12-31"、"14:30" */
     private String time;
 
     /**

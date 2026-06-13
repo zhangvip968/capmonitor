@@ -2,15 +2,13 @@ package com.nari.cap.trigger.http;
 
 import com.nari.cap.domain.metric.model.entity.PromRegion;
 import com.nari.cap.domain.metric.service.PromRegionService;
-import com.nari.cap.domain.operationCenter.model.valobj.DashboardQueryRequestVO;
-import com.nari.cap.domain.operationCenter.model.valobj.NationalDashboardVO;
-import com.nari.cap.domain.operationCenter.model.valobj.OverallStatVO;
-import com.nari.cap.domain.operationCenter.model.valobj.ProvinceDashboardVO;
+import com.nari.cap.domain.operationCenter.model.valobj.*;
 import com.nari.cap.domain.operationCenter.service.DashboardService;
 import com.nari.cap.types.common.DashboardConstant;
 import com.nari.cap.types.common.Response;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -90,9 +88,6 @@ public class DashboardController {
         if (StringUtils.isBlank(request.getEnd())) {
             return Response.fail("end不能为空");
         }
-        if (StringUtils.isBlank(request.getStep())) {
-            return Response.fail("step不能为空");
-        }
         NationalDashboardVO result = dashboardService.queryNationalDashboard(
                 request.getStart(), request.getEnd(), request.getStep());
         return Response.success(result);
@@ -125,9 +120,6 @@ public class DashboardController {
         if (StringUtils.isBlank(request.getEnd())) {
             return Response.fail("end不能为空");
         }
-        if (StringUtils.isBlank(request.getStep())) {
-            return Response.fail("step不能为空");
-        }
         ProvinceDashboardVO result = dashboardService.queryProvinceDashboard(
                 request.getRegionCode(), request.getStart(), request.getEnd(),
                 request.getStep(), request.getPool());
@@ -150,5 +142,18 @@ public class DashboardController {
         }
         region.setStatus(DashboardConstant.ENABLE);
         return Response.success(promRegionService.getList(region));
+    }
+
+    /**
+     * 查询资源池列表
+     * <p>
+     * 返回所有可用的算力资源池信息，供前端下拉选择使用。
+     * 当前为写死数据：910B池、昆仑池、英伟达池、PPU池。
+     *
+     * @return 资源池列表
+     */
+    @GetMapping("/resourcePools")
+    public Response<List<ResourcePoolVO>> queryResourcePools() {
+        return Response.success(dashboardService.queryResourcePools());
     }
 }

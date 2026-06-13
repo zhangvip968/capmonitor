@@ -15,6 +15,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
 import javax.annotation.Resource;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -78,13 +79,15 @@ public class DashboardServiceImpl implements DashboardService {
      */
     @Override
     public NationalDashboardVO queryNationalDashboard(String start, String end, String step) {
+        // 前端未传步长时，根据时间区间自动计算，确保趋势图约15个数据点
+        String actualStep = StringUtils.isBlank(step) ? calculateStep(start, end) : step;
         // 三大模块并行查询，各自独立无依赖
 //        CompletableFuture<List<OverallStatVO>> statsFuture =
-//                CompletableFuture.supplyAsync(() -> queryOverallStatsInternal(null, null, step), dashboardQueryPool);
+//                CompletableFuture.supplyAsync(() -> queryOverallStatsInternal(null, null, actualStep), dashboardQueryPool);
         CompletableFuture<TrendDataVO> trendFuture =
-                CompletableFuture.supplyAsync(() -> queryTrendData(start, end, step, null), dashboardQueryPool);
+                CompletableFuture.supplyAsync(() -> queryTrendData(start, end, actualStep, null), dashboardQueryPool);
         CompletableFuture<List<ProvinceRankingVO>> rankingFuture =
-                CompletableFuture.supplyAsync(() -> queryProvinceRanking(start, end, step), dashboardQueryPool);
+                CompletableFuture.supplyAsync(() -> queryProvinceRanking(start, end, actualStep), dashboardQueryPool);
 
         // 等待全部完成并组装结果，异常时降级为空/模拟数据
         try {
@@ -98,9 +101,9 @@ public class DashboardServiceImpl implements DashboardService {
         } catch (Exception e) {
             log.error("Parallel query national dashboard failed, fallback to serial", e);
             // 降级回串行查询，保证可用性
-            List<OverallStatVO> overallStats = queryOverallStatsInternal(null, null, step);
-            TrendDataVO trend = queryTrendData(start, end, step, null);
-            List<ProvinceRankingVO> provinceRanking = queryProvinceRanking(start, end, step);
+            List<OverallStatVO> overallStats = queryOverallStatsInternal(null, null, actualStep);
+            TrendDataVO trend = queryTrendData(start, end, actualStep, null);
+            List<ProvinceRankingVO> provinceRanking = queryProvinceRanking(start, end, actualStep);
             return NationalDashboardVO.builder()
                     .overallStats(overallStats)
                     .trend(trend)
@@ -126,6 +129,9 @@ public class DashboardServiceImpl implements DashboardService {
      */
     @Override
     public ProvinceDashboardVO queryProvinceDashboard(String regionCode, String start, String end, String step, String pool) {
+        // 前端未传步长时，根据时间区间自动计算，确保趋势图约15个数据点
+        String actualStep = StringUtils.isBlank(step) ? calculateStep(start, end) : step;
+
         Map<String, String> baseVariables = new HashMap<>();
         if ((regionCode != null && !regionCode.isEmpty())) {
             if (!"1".equals(regionCode)) {
@@ -140,11 +146,11 @@ public class DashboardServiceImpl implements DashboardService {
 
         // 三大模块并行查询
 //        CompletableFuture<List<OverallStatVO>> statsFuture =
-//                CompletableFuture.supplyAsync(() -> queryOverallStatsInternal(baseVariables, end, step), dashboardQueryPool);
+//                CompletableFuture.supplyAsync(() -> queryOverallStatsInternal(baseVariables, end, actualStep), dashboardQueryPool);
         CompletableFuture<TrendDataVO> overallTrendFuture =
-                CompletableFuture.supplyAsync(() -> queryTrendData(start, end, step, baseVariables), dashboardQueryPool);
+                CompletableFuture.supplyAsync(() -> queryTrendData(start, end, actualStep, baseVariables), dashboardQueryPool);
         CompletableFuture<TrendDataVO> poolTrendFuture =
-                CompletableFuture.supplyAsync(() -> queryTrendData(start, end, step, poolVariables), dashboardQueryPool);
+                CompletableFuture.supplyAsync(() -> queryTrendData(start, end, actualStep, poolVariables), dashboardQueryPool);
 
         try {
 //            CompletableFuture.allOf(statsFuture, overallTrendFuture, poolTrendFuture).join();
@@ -157,9 +163,9 @@ public class DashboardServiceImpl implements DashboardService {
         } catch (Exception e) {
             log.error("Parallel query province dashboard failed, fallback to serial", e);
             // 降级回串行查询
-            List<OverallStatVO> overallStats = queryOverallStatsInternal(baseVariables, end, step);
-            TrendDataVO overallTrend = queryTrendData(start, end, step, baseVariables);
-            TrendDataVO poolTrend = queryTrendData(start, end, step, poolVariables);
+            List<OverallStatVO> overallStats = queryOverallStatsInternal(baseVariables, end, actualStep);
+            TrendDataVO overallTrend = queryTrendData(start, end, actualStep, baseVariables);
+            TrendDataVO poolTrend = queryTrendData(start, end, actualStep, poolVariables);
             return ProvinceDashboardVO.builder()
                     .overallStats(overallStats)
                     .overallTrend(overallTrend)
@@ -281,7 +287,6 @@ public class DashboardServiceImpl implements DashboardService {
      */
     private TrendDataVO queryTrendData(String start, String end, String step,
                                        Map<String, String> variables) {
-        List<String> dates = generateDateList(start, end, step);
         List<ComputePowerMetricEnum> metrics = ComputePowerMetricEnum.getByMetricType("CPO");
         // 阶段一：主线程批量查DB，不在多线程中访问数据库
         Map<String, PromMetricLibEntity> entityMap = loadEntityMap(metrics);
@@ -305,9 +310,36 @@ public class DashboardServiceImpl implements DashboardService {
                 .map(CompletableFuture::join)
                 .collect(Collectors.toList());
 
-        // 将每个指标的 timestamps 转换为 "MM-dd" → 值的映射，便于按日期查找
-        DateTimeFormatter pointFormatter = DateTimeFormatter.ofPattern("MM-dd")
+        // 根据时间间隔、是否跨年、步长综合决定时间标签格式
+        String pointPattern = resolveTimePattern(start, end, step);
+        DateTimeFormatter pointFormatter = DateTimeFormatter.ofPattern(pointPattern)
                 .withZone(ZoneId.systemDefault());
+
+        // 收集所有接口返回的时间戳并集，作为统一时间轴（不再自己生成）
+        Set<Long> timestampSet = new TreeSet<>();
+        for (MetricSeries ms : seriesResults) {
+            if (ms != null && ms.timestamps != null) {
+                for (long ts : ms.timestamps) {
+                    timestampSet.add(ts);
+                }
+            }
+        }
+
+        // 无任何数据时返回空结构
+        if (timestampSet.isEmpty()) {
+            log.warn("No timestamps returned from any metric query, return empty trend data");
+            return TrendDataVO.builder()
+                    .dates(Collections.emptyList())
+                    .series(Collections.emptyList())
+                    .points(Collections.emptyList())
+                    .build();
+        }
+
+        List<Long> timestamps = new ArrayList<>(timestampSet);
+        List<String> dates = timestamps.stream()
+                .map(ts -> pointFormatter.format(Instant.ofEpochMilli(ts)))
+                .collect(Collectors.toList());
+
         // 构建每个指标的 dateLabel → value 映射
         List<Map<String, Double>> metricDateMaps = new ArrayList<>(metrics.size());
         for (MetricSeries ms : seriesResults) {
@@ -322,13 +354,14 @@ public class DashboardServiceImpl implements DashboardService {
             metricDateMaps.add(dateMap);
         }
 
-        // 以 dates 为基准时间轴构建 points：每个日期都有一个点，无数据补0
+        // 以接口返回的真实时间轴构建 points：每个时间点都有一个点，无数据补0
         List<TrendPointVO> points = new ArrayList<>(dates.size());
         for (String date : dates) {
             Map<String, Double> metricsMap = new LinkedHashMap<>();
             for (int i = 0; i < metrics.size(); i++) {
                 ComputePowerMetricEnum metricEnum = metrics.get(i);
                 double val = metricDateMaps.get(i).getOrDefault(date, 60 + ThreadLocalRandom.current().nextDouble(10));
+//                double val = metricDateMaps.get(i).getOrDefault(date, 0.0);
                 metricsMap.put(metricEnum.getFieldKey(), val);
             }
             points.add(TrendPointVO.builder().time(date).metrics(metricsMap).build());
@@ -341,6 +374,7 @@ public class DashboardServiceImpl implements DashboardService {
             Map<String, Double> dateMap = metricDateMaps.get(i);
             List<Double> vals = new ArrayList<>(dates.size());
             for (String date : dates) {
+//                vals.add(dateMap.getOrDefault(date, 0.0));
                 vals.add(dateMap.getOrDefault(date, 60 + ThreadLocalRandom.current().nextDouble(10)));
             }
             series.add(TrendSeriesVO.builder()
@@ -626,12 +660,17 @@ public class DashboardServiceImpl implements DashboardService {
      * 根据时间区间和步长生成年日期列表
      * <p>
      * 支持 Unix 时间戳和 ISO-8601 格式解析。
+     * 根据步长自动选择时间标签格式：
+     * <ul>
+     *   <li>步长大于等于1天 → 格式 MM-dd</li>
+     *   <li>步长小于1天 → 格式 MM-dd HH:mm</li>
+     * </ul>
      * 解析失败时回退到默认近7天列表。
      *
      * @param start 开始时间
      * @param end   结束时间
-     * @param step  步长（目前按天处理）
-     * @return 日期字符串列表，格式 MM-dd
+     * @param step  步长，如 "1h"、"1d"
+     * @return 时间标签字符串列表
      */
     private List<String> generateDateList(String start, String end, String step) {
         List<String> dates = new ArrayList<>();
@@ -641,17 +680,19 @@ public class DashboardServiceImpl implements DashboardService {
             if (startInstant == null || endInstant == null) {
                 return generateDefaultDateList();
             }
-            long days = ChronoUnit.DAYS.between(
-                    startInstant.atZone(ZoneId.systemDefault()).toLocalDate(),
-                    endInstant.atZone(ZoneId.systemDefault()).toLocalDate());
-            if (days <= 0) {
-                days = 7;
-            }
-            DateTimeFormatter formatter = DateTimeFormatter.ofPattern("MM-dd")
+            long stepSeconds = parseStepToSeconds(step);
+            // 根据时间间隔、是否跨年、步长综合决定时间标签格式
+            String pattern = resolveTimePattern(start, end, step);
+            DateTimeFormatter formatter = DateTimeFormatter.ofPattern(pattern)
                     .withZone(ZoneId.systemDefault());
-            for (int i = 0; i <= days; i++) {
-                Instant current = startInstant.plus(i, ChronoUnit.DAYS);
+            Instant current = startInstant;
+            while (!current.isAfter(endInstant)) {
                 dates.add(formatter.format(current));
+                current = current.plus(stepSeconds, ChronoUnit.SECONDS);
+            }
+            // 确保至少有一个点
+            if (dates.isEmpty()) {
+                dates.add(formatter.format(startInstant));
             }
         } catch (Exception e) {
             log.warn("Generate date list failed, fallback to default", e);
@@ -674,6 +715,132 @@ public class DashboardServiceImpl implements DashboardService {
             dates.add(formatter.format(now.minus(i, ChronoUnit.DAYS)));
         }
         return dates;
+    }
+
+    /**
+     * 根据时间区间自动计算步长，确保趋势图返回约15个数据点
+     * <p>
+     * 计算规则：总时长（秒） / 15，然后向上取整到最接近的标准步长档位。
+     * 支持的标准步长（由小到大）：1m、5m、10m、15m、30m、1h、2h、3h、6h、12h、1d、7d。
+     *
+     * @param start 开始时间
+     * @param end   结束时间
+     * @return Prometheus 格式的步长字符串，如 "1h"、"1d"
+     */
+    private String calculateStep(String start, String end) {
+        Instant startInstant = parseInstant(start);
+        Instant endInstant = parseInstant(end);
+        if (startInstant == null || endInstant == null) {
+            return DEFAULT_STEP;
+        }
+        long totalSeconds = Duration.between(startInstant, endInstant).getSeconds();
+        if (totalSeconds <= 0) {
+            return DEFAULT_STEP;
+        }
+        long stepSeconds = totalSeconds / 15;
+        if (stepSeconds < 60) {
+            return "1m";
+        } else if (stepSeconds < 300) {
+            return "5m";
+        } else if (stepSeconds < 600) {
+            return "10m";
+        } else if (stepSeconds < 900) {
+            return "15m";
+        } else if (stepSeconds < 1800) {
+            return "30m";
+        } else if (stepSeconds < 3600) {
+            return "1h";
+        } else if (stepSeconds < 7200) {
+            return "2h";
+        } else if (stepSeconds < 10800) {
+            return "3h";
+        } else if (stepSeconds < 21600) {
+            return "6h";
+        } else if (stepSeconds < 43200) {
+            return "12h";
+        } else if (stepSeconds < 604800) {
+            return "1d";
+        } else {
+            return "7d";
+        }
+    }
+
+    /**
+     * 将 Prometheus 步长字符串解析为秒数
+     * <p>
+     * 支持格式：数字 + 单位（s/m/h/d/w），如 "1h"、"30m"、"1d"。
+     *
+     * @param step 步长字符串
+     * @return 对应的秒数，解析失败时返回 86400（1天）
+     */
+    private long parseStepToSeconds(String step) {
+        if (StringUtils.isBlank(step)) {
+            return 86400;
+        }
+        String trimmed = step.trim();
+        try {
+            if (trimmed.endsWith("s")) {
+                return Long.parseLong(trimmed.substring(0, trimmed.length() - 1));
+            } else if (trimmed.endsWith("m")) {
+                return Long.parseLong(trimmed.substring(0, trimmed.length() - 1)) * 60;
+            } else if (trimmed.endsWith("h")) {
+                return Long.parseLong(trimmed.substring(0, trimmed.length() - 1)) * 3600;
+            } else if (trimmed.endsWith("d")) {
+                return Long.parseLong(trimmed.substring(0, trimmed.length() - 1)) * 86400;
+            } else if (trimmed.endsWith("w")) {
+                return Long.parseLong(trimmed.substring(0, trimmed.length() - 1)) * 604800;
+            } else {
+                // 纯数字，默认按秒处理
+                return Long.parseLong(trimmed);
+            }
+        } catch (NumberFormatException e) {
+            log.warn("Parse step failed, step={}, fallback to 1d", step);
+            return 86400;
+        }
+    }
+
+    /**
+     * 根据时间区间和步长决定时间标签格式
+     * <p>
+     * 规则：
+     * <ul>
+     *   <li>时间间隔 &lt; 1天 → "HH:mm"</li>
+     *   <li>时间间隔 ≥ 1天，同一年，步长 ≥ 1天 → "MM-dd"</li>
+     *   <li>时间间隔 ≥ 1天，同一年，步长 &lt; 1天 → "MM-dd HH:mm"</li>
+     *   <li>时间间隔 ≥ 1天，跨年，步长 ≥ 1天 → "yyyy-MM-dd"</li>
+     *   <li>时间间隔 ≥ 1天，跨年，步长 &lt; 1天 → "yyyy-MM-dd HH:mm"</li>
+     * </ul>
+     *
+     * @param start 开始时间
+     * @param end   结束时间
+     * @param step  步长字符串
+     * @return DateTimeFormatter 格式模式字符串
+     */
+    private String resolveTimePattern(String start, String end, String step) {
+        Instant startInstant = parseInstant(start);
+        Instant endInstant = parseInstant(end);
+        long stepSeconds = parseStepToSeconds(step);
+
+        if (startInstant == null || endInstant == null) {
+            return stepSeconds >= 86400 ? "MM-dd" : "HH:mm";
+        }
+
+        long totalSeconds = Duration.between(startInstant, endInstant).getSeconds();
+        // 时间间隔 < 1天，只显示时间
+        if (totalSeconds < 86400) {
+            return "HH:mm";
+        }
+
+        // 判断是否跨年
+        int startYear = startInstant.atZone(ZoneId.systemDefault()).getYear();
+        int endYear = endInstant.atZone(ZoneId.systemDefault()).getYear();
+        boolean crossYear = startYear != endYear;
+
+        if (crossYear) {
+            return stepSeconds >= 86400 ? "yyyy-MM-dd" : "yyyy-MM-dd HH:mm";
+        } else {
+            return stepSeconds >= 86400 ? "MM-dd" : "MM-dd HH:mm";
+        }
     }
 
     /**
@@ -705,5 +872,51 @@ public class DashboardServiceImpl implements DashboardService {
                 return null;
             }
         }
+    }
+
+    /**
+     * 查询资源池列表
+     * <p>
+     * 返回所有可用的算力资源池信息，供前端下拉选择使用。
+     * 当前为写死数据，后续可扩展为数据库动态配置。
+     *
+     * @return 资源池列表
+     */
+    @Override
+    public List<ResourcePoolVO> queryResourcePools() {
+        List<ResourcePoolVO> pools = new ArrayList<>();
+        pools.add(ResourcePoolVO.builder()
+                .poolCode("910B")
+                .poolName("910B池")
+                .poolType("GPU")
+                .description("910B算力资源池")
+                .sortOrder(1)
+                .status(1)
+                .build());
+        pools.add(ResourcePoolVO.builder()
+                .poolCode("KUNLUN")
+                .poolName("昆仑池")
+                .poolType("GPU")
+                .description("昆仑算力资源池")
+                .sortOrder(2)
+                .status(1)
+                .build());
+        pools.add(ResourcePoolVO.builder()
+                .poolCode("NVIDIA")
+                .poolName("英伟达池")
+                .poolType("GPU")
+                .description("英伟达算力资源池")
+                .sortOrder(3)
+                .status(1)
+                .build());
+        pools.add(ResourcePoolVO.builder()
+                .poolCode("PPU")
+                .poolName("PPU池")
+                .poolType("GPU")
+                .description("PPU算力资源池")
+                .sortOrder(4)
+                .status(1)
+                .build());
+        return pools;
     }
 }

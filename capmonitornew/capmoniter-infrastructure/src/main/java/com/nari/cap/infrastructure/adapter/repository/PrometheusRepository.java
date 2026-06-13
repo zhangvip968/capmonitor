@@ -145,7 +145,7 @@ public class PrometheusRepository implements IPrometheusRepository {
         JSONObject response = auth != null
                 ? HttpUtil.doPostForm(requestUrl, body, auth[0], auth[1])
                 : HttpUtil.doPostForm(requestUrl, body);
-        log.info("VM instant query raw response, query={}, body={}", queryString, response.toJSONString());
+        log.info("VM instant query raw response, query={}, body={}", queryVO.getQuery(), response.toJSONString());
         // 验证Prometheus响应状态
         validateResponseStatus(response);
         return buildPrometheusResult(response);
@@ -175,7 +175,7 @@ public class PrometheusRepository implements IPrometheusRepository {
                 : HttpUtil.doPostForm(requestUrl, !isVictoriaMetrics ? null : queryString.toString());
         // 验证Prometheus响应状态
         validateResponseStatus(response);
-        log.info("VM range query raw response, query={}, body={}", queryString, response.toJSONString());
+        log.info("VM range query raw response, query={}, body={}", rangeQueryVO.getQuery(), response.toJSONString());
         return buildPrometheusResult(response);
     }
 
