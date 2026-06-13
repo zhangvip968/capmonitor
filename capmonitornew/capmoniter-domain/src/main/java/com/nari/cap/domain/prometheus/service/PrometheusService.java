@@ -1088,57 +1088,97 @@ public class PrometheusService {
             return Collections.emptyList();
         }
 
-        // Step 4: 按省份分组聚合
+        // Step 4: 按省份分组聚合（支持 _aggregate=sum 控制参数）
+        //   _aggregate=sum：该指标的所有省份值求和，归入 provinceCode="1"
+        //   无控制参数：按 province 标签分组，各指标各自归入对应省份
         Map<String, List<ProvinceMetricDataVO>> provinceToMetrics = new LinkedHashMap<>();
         for (MetricQueryTaskResult taskResult : taskResults) {
-            for (Map<String, Object> resultItem : taskResult.transformedVO.getResult()) {
-                @SuppressWarnings("unchecked")
-                Map<String, Object> metric = (Map<String, Object>) resultItem.get("metric");
-                if (metric == null) {
-                    continue;
-                }
+            PromMetricLibEntity entity = taskResult.entity;
+            boolean sumMode = entity.getControlParams() != null
+                    && "sum".equals(entity.getControlParams().get("_aggregate"));
 
-                // 提取省份编码
-                String provinceCode = extractProvinceCode(metric, taskResult.entity.getLabelNameMap());
-                if (provinceCode == null || provinceCode.isEmpty()) {
-                    log.debug("No province label found in result, metricName={}, labels={}",
-                            taskResult.entity.getMetricName(), metric);
-                    continue;
+            if (sumMode) {
+                // 求和模式：累加所有 resultItem 的值
+                double totalValue = 0D;
+                long maxTimestamp = 0L;
+                for (Map<String, Object> resultItem : taskResult.transformedVO.getResult()) {
+                    double[] values = (double[]) resultItem.get("values");
+                    if (values != null && values.length > 0) {
+                        totalValue += values[0];
+                    }
+                    long[] timestamps = (long[]) resultItem.get("timestamps");
+                    if (timestamps != null && timestamps.length > 0 && timestamps[0] > maxTimestamp) {
+                        maxTimestamp = timestamps[0];
+                    }
                 }
-
-                // 提取采样值和时间戳（取最新采样点）
-                double value = 0D;
-                double[] values = (double[]) resultItem.get("values");
-                if (values != null && values.length > 0) {
-                    value = values[0];
+                // 从 variables 中取 province 标签值确定归属，为空则表示全网
+                String belongProvince = null;
+                if (entity.getVariables() != null) {
+                    belongProvince = entity.getVariables().get("province");
                 }
-
-                long timestamp = 0L;
-                long[] timestamps = (long[]) resultItem.get("timestamps");
-                if (timestamps != null && timestamps.length > 0) {
-                    timestamp = timestamps[0];
-                }
-
-                // 提取剩余标签（排除__name__和省份标签）
-                String provinceLabelKey = getProvinceLabelKey(taskResult.entity.getLabelNameMap());
-                Map<String, Object> labelMap = new LinkedHashMap<>(metric);
-                labelMap.remove("__name__");
-                labelMap.remove(provinceLabelKey);
+                String provinceCode = (belongProvince != null && !belongProvince.trim().isEmpty())
+                        ? belongProvince.trim() : "1";
 
                 ProvinceMetricDataVO dataVO = ProvinceMetricDataVO.builder()
-                        .hqMetricCode(taskResult.entity.getHqMetricCode())
-                        .metricChnName(taskResult.entity.getMetricChnName())
-                        .unit(taskResult.entity.getUnit())
-                        .value(value)
-                        .timestamp(timestamp)
-                        .labels(labelMap)
+                        .hqMetricCode(entity.getHqMetricCode())
+                        .metricChnName(entity.getMetricChnName())
+                        .unit(entity.getUnit())
+                        .value(totalValue)
+                        .timestamp(maxTimestamp)
+                        .labels(new LinkedHashMap<>())
                         .build();
-
                 provinceToMetrics.computeIfAbsent(provinceCode, k -> new ArrayList<>()).add(dataVO);
+            } else {
+                // 默认模式：按省份标签分组
+                for (Map<String, Object> resultItem : taskResult.transformedVO.getResult()) {
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> metric = (Map<String, Object>) resultItem.get("metric");
+                    if (metric == null) {
+                        continue;
+                    }
+
+                    // 提取省份编码
+                    String provinceCode = extractProvinceCode(metric, entity.getLabelNameMap());
+                    if (provinceCode == null || provinceCode.isEmpty()) {
+                        log.debug("No province label found in result, metricName={}, labels={}",
+                                entity.getMetricName(), metric);
+                        continue;
+                    }
+
+                    // 提取采样值和时间戳（取最新采样点）
+                    double value = 0D;
+                    double[] values = (double[]) resultItem.get("values");
+                    if (values != null && values.length > 0) {
+                        value = values[0];
+                    }
+
+                    long timestamp = 0L;
+                    long[] timestamps = (long[]) resultItem.get("timestamps");
+                    if (timestamps != null && timestamps.length > 0) {
+                        timestamp = timestamps[0];
+                    }
+
+                    // 提取剩余标签（排除__name__和省份标签）
+                    String provinceLabelKey = getProvinceLabelKey(entity.getLabelNameMap());
+                    Map<String, Object> labelMap = new LinkedHashMap<>(metric);
+                    labelMap.remove("__name__");
+                    labelMap.remove(provinceLabelKey);
+
+                    ProvinceMetricDataVO dataVO = ProvinceMetricDataVO.builder()
+                            .hqMetricCode(entity.getHqMetricCode())
+                            .metricChnName(entity.getMetricChnName())
+                            .unit(entity.getUnit())
+                            .value(value)
+                            .timestamp(timestamp)
+                            .labels(labelMap)
+                            .build();
+
+                    provinceToMetrics.computeIfAbsent(provinceCode, k -> new ArrayList<>()).add(dataVO);
+                }
             }
         }
 
-        // Step 5: 批量解析省份名称
+        // Step 5: 批量解析省份名称（sum 模式使用 region 编码，由 prom_region 表映射中文名）
         Map<String, String> provinceNameMap = resolveProvinceNames(provinceToMetrics.keySet());
 
         // Step 6: 组装结果
@@ -1410,9 +1450,24 @@ public class PrometheusService {
             return Collections.emptyList();
         }
 
-        // Step 3: 关联 variables
+        // Step 3: 关联 variables（剥离 _ 前缀的控制参数，避免污染 PromQL 解析）
         for (PromMetricLibEntity entity : entities) {
-            entity.setVariables(metricVariablesMap.get(entity.getMetricName()));
+            Map<String, String> rawVars = metricVariablesMap.get(entity.getMetricName());
+            if (rawVars == null || rawVars.isEmpty()) {
+                entity.setVariables(rawVars);
+                continue;
+            }
+            Map<String, String> promqlVars = new LinkedHashMap<>();
+            Map<String, String> controlParams = new LinkedHashMap<>();
+            for (Map.Entry<String, String> e : rawVars.entrySet()) {
+                if (e.getKey().startsWith("_")) {
+                    controlParams.put(e.getKey(), e.getValue());
+                } else {
+                    promqlVars.put(e.getKey(), e.getValue());
+                }
+            }
+            entity.setVariables(promqlVars.isEmpty() ? null : promqlVars);
+            entity.setControlParams(controlParams.isEmpty() ? null : controlParams);
         }
         return entities;
     }
