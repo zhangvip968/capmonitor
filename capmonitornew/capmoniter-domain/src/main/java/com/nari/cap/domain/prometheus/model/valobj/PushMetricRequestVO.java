@@ -1,5 +1,6 @@
 package com.nari.cap.domain.prometheus.model.valobj;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -31,32 +32,21 @@ import java.util.Map;
 @AllArgsConstructor
 public class PushMetricRequestVO {
 
-    /** 网省编码，如 "all"、"110000"（北京市） */
+    @Schema(description = "网省编码，如 all、110000（北京市）", example = "all")
     private String region;
 
-    /** 指标英文名称，对应 prom_metric_lib 表中的 metric_name */
+    @Schema(description = "指标英文名称，对应 prom_metric_lib 表中的 metric_name", example = "cpu_utilization")
     private String metricName;
 
-    /** 开始时间，Prometheus查询的时间范围起点 */
+    @Schema(description = "开始时间，Unix秒级时间戳")
     private String start;
 
-    /** 结束时间，Prometheus查询的时间范围终点 */
+    @Schema(description = "结束时间，Unix秒级时间戳")
     private String end;
 
-    /** 步长，如 "1m"、"5m"，Prometheus区间查询的采样间隔 */
+    @Schema(description = "步长，如 1m、5m、1h，Prometheus区间查询的采样间隔")
     private String step;
 
-    /**
-     * PromQL变量映射（可选）
-     * <p>
-     * key为变量名（不含$前缀），value为替换值。
-     * 例如：{"cluster":"prod-cluster", "host_name":"node1|node2"}
-     * <p>
-     * 替换时支持两种格式：
-     * <ul>
-     *   <li>$key - 不带花括号的隐式格式，如 $cluster</li>
-     *   <li>${key} - 带花括号的显式格式，如 ${cluster}</li>
-     * </ul>
-     */
+    @Schema(description = "PromQL变量映射（可选），key为变量名（不含$前缀），value为替换值。例如 {\"cluster\":\"prod-cluster\"}")
     private Map<String, String> variables;
 }

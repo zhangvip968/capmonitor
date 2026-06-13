@@ -4,6 +4,9 @@ import com.nari.cap.domain.job.service.MetricsCollectService;
 import com.nari.cap.domain.prometheus.model.valobj.*;
 import com.nari.cap.domain.prometheus.service.PrometheusService;
 import com.nari.cap.types.common.Response;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.web.bind.annotation.*;
@@ -29,6 +32,7 @@ import java.util.Map;
  *
  * @see com.nari.cap.domain.prometheus.service.PrometheusService
  */
+@Tag(name = "Prometheus指标查询与推送", description = "Prometheus/VictoriaMetrics 指标即时查询、区间查询、指标名/标签名替换、数据推送等接口")
 @RestController
 @RequestMapping("/api/v1/prometheus")
 @Slf4j
@@ -49,6 +53,7 @@ public class PrometheusController {
      *
      * @return 触发结果
      */
+    @Operation(summary = "全量网省真实数据模拟推送", description = "根据文档真实数据，为27个网省（含全网）生成并推送 computing_power_total、server_total、ai_card_total、ai_card_power_utilization、ai_card_time_power_utilization、ai_card_memory_utilization 等指标到VictoriaMetrics")
     @GetMapping("/mockAllProvincesRealMetrics")
     public Response<String> mockAllProvincesRealMetrics() {
         metricsCollectService.mockAllProvincesRealMetrics();
@@ -66,8 +71,10 @@ public class PrometheusController {
      * @param url Prometheus实例地址（默认 http://10.149.157.101:9090）
      * @return 推送结果
      */
+    @Operation(summary = "全量网省数据推送到Prometheus", description = "通过Prometheus Remote Write协议（Protobuf序列化+Snappy压缩），将全量网省模拟数据推送到指定Prometheus实例")
     @GetMapping("/testPushToPrometheus")
     public Response<String> testPushToPrometheus(
+            @Parameter(description = "Prometheus实例地址", example = "http://10.149.157.101:9090")
             @RequestParam(value = "url", defaultValue = "http://10.149.157.101:9090") String url) {
         log.info("测试推送全量省份数据到Prometheus, url={}", url);
         metricsCollectService.mockAllProvincesRealMetricsToPrometheus(false, url);
@@ -82,6 +89,7 @@ public class PrometheusController {
      * @param request 查询参数，包含metricName、regionCode和可选的time
      * @return 采样结果
      */
+    @Operation(summary = "即时查询", description = "查询指定Prometheus指标在某一时间点的采样值，不做指标名/标签名替换。需传入 metricName、regionCode 和可选的 time")
     @PostMapping("/instant")
     public Response<MetricsResultVO> instantQuery(@RequestBody PrometheusQueryVO request) {
         MetricsResultVO metricsResultVO = prometheusService.instantQuery(request.getMetricName(), request.getRegionCode(), request.getTime());
@@ -96,6 +104,7 @@ public class PrometheusController {
      * @param request 区间查询参数
      * @return 采样结果列表
      */
+    @Operation(summary = "区间查询", description = "查询指定Prometheus指标在一段时间范围内的采样值，不做指标名/标签名替换。需传入 metricName、regionCode、start、end、step、stepUnit")
     @PostMapping("/range")
     public Response<List<MetricsResultVO>> range(@RequestBody PrometheusRangeQueryVO request) {
         List<MetricsResultVO> metricsResultVOList = prometheusService.rangeQuery(request.getMetricName(), request.getRegionCode(), request.getStart(), request.getEnd(), request.getStep(), request.getStepUnit());
@@ -123,6 +132,7 @@ public class PrometheusController {
      * @param request 查询请求参数，包含metricName、region、time和可选的variables
      * @return 替换后的查询结果
      */
+    @Operation(summary = "单指标转换查询", description = "查询Prometheus指标后，根据 prom_metric_lib 表配置替换指标名(__name__→hq_metric_code)和标签名(label_key→中文显示名)，并替换PromQL中的 $cluster、$host_name 等变量。需传入 metricName、region，可选 time、variables")
     @PostMapping("/queryWithTransform")
     public Response<PrometheusResultVO> queryWithTransform(@RequestBody QueryWithTransformRequestVO request) {
         // 参数校验
@@ -149,6 +159,7 @@ public class PrometheusController {
      * @param request 查询请求参数，region必填，metricName可选（不传时查询该区域所有指标）
      * @return 合并后的查询结果
      */
+    @Operation(summary = "区域全指标转换查询", description = "查询指定区域下所有 status=1 的指标配置，逐一执行 PromQL变量替换→查询Prometheus→替换指标名/标签名，合并返回所有结果。需传入 region，可选 time、variables")
     @PostMapping("/queryAllWithTransform")
     public Response<PrometheusResultVO> queryAllWithTransform(@RequestBody QueryWithTransformRequestVO request) {
         // 参数校验：只需region必填，metricName可选
@@ -170,6 +181,7 @@ public class PrometheusController {
      * @param request 查询请求参数，metricName和region必填，time和variables可选
      * @return 包含转换数据(data)和推送结果(pushSuccess)
      */
+    @Operation(summary = "单指标转换查询并推送", description = "查询单指标→替换PromQL变量→查询Prometheus→替换指标名/标签名→拼接JSON→推送到VictoriaMetrics。返回转换后的数据和推送结果。需传入 metricName、region，可选 time、variables")
     @PostMapping("/queryWithTransformAndPush")
     public Response<Map<String, Object>> queryWithTransformAndPush(@RequestBody QueryWithTransformRequestVO request) {
         // 参数校验
@@ -195,6 +207,7 @@ public class PrometheusController {
      * @param request 查询请求参数，region必填，time和variables可选
      * @return 包含转换数据(data)、推送结果(pushSuccess)和统计信息
      */
+    @Operation(summary = "区域全指标转换查询并推送", description = "查询区域所有启用指标→逐个替换变量→查询Prometheus→替换指标名/标签名→合并结果→推送到VictoriaMetrics。返回转换数据、推送结果和统计信息。需传入 region，可选 time、variables")
     @PostMapping("/queryAllWithTransformAndPush")
     public Response<Map<String, Object>> queryAllWithTransformAndPush(@RequestBody QueryWithTransformRequestVO request) {
         // 参数校验：只需region必填
@@ -215,6 +228,7 @@ public class PrometheusController {
      * @param request 推送请求参数，包含region、metricName、start、end、step和可选的variables
      * @return 推送结果
      */
+    @Operation(summary = "推送单指标到VictoriaMetrics", description = "完整流程：查询指标配置→替换PromQL变量→区间查询Prometheus→替换指标名/标签名→拼接VictoriaMetrics JSON行格式→推送到 /insert/0/prometheus/api/v1/import。需传入 region、metricName、start、end、step，可选 variables")
     @PostMapping("/pushMetric")
     public Response<Boolean> pushMetric(@RequestBody PushMetricRequestVO request) {
         // 参数校验
@@ -250,6 +264,7 @@ public class PrometheusController {
      * 返回每个指标的推送状态，便于排查失败指标。
      * @return 每个指标的推送结果列表
      */
+    @Operation(summary = "批量推送全指标到VictoriaMetrics", description = "遍历 prom_metric_lib 表中所有 status=1 的指标配置，逐一执行 查询→替换指标名/标签名→拼接JSON→推送。返回每个指标的推送状态列表。需传入 start、end、step，可选 variables")
     @PostMapping("/pushAllMetrics")
     public Response<List<Map<String, Object>>> pushAllMetrics(@RequestBody PushMetricRequestVO request) {
         // 参数校验
@@ -280,6 +295,7 @@ public class PrometheusController {
      * @param request 请求参数，包含 metricNames（必填）、region（必填）、time（可选）
      * @return 按省份分组的指标数据列表，每个省份对象包含 provinceCode、provinceName、metrics 列表
      */
+    @Operation(summary = "多指标省份聚合查询", description = "根据多个指标名和区域编码，多线程并发查询VictoriaMetrics，将各指标结果按省份（province标签）分组聚合返回。省份名称通过 prom_region 表解析为中文名称。需传入 metricNames、region，可选 time")
     @PostMapping("/provinceMetrics")
     public Response<List<ProvinceMetricResultVO>> provinceMetrics(
             @RequestBody ProvinceMetricsRequestVO request) {
@@ -308,6 +324,7 @@ public class PrometheusController {
      * @param request 请求参数，包含 metricNames、region、rangeType、step，自定义时需传 start/end
      * @return 按省份分组的区间指标数据列表
      */
+    @Operation(summary = "多指标省份区间查询", description = "与 provinceMetrics 类似但使用区间查询，获取一段时间内的采样序列。支持预设时间范围（7d/1m/6m）和自定义时间范围（custom）。需传入 metricNames、region、rangeType、step，custom时还需 start、end")
     @PostMapping("/provinceRangeMetrics")
     public Response<List<ProvinceRangeMetricsResultVO>> provinceRangeMetrics(
             @RequestBody ProvinceRangeMetricsRequestVO request) {
