@@ -6,6 +6,7 @@ import lombok.Data;
 public class ProvinceCapacityResultVO {
     //网省名称
     private String provinceName;
-    //算力值
+    //已分配算力
     private String capacityValue;
+
 }

@@ -4,6 +4,7 @@ import lombok.Data;
 
 @Data
 public class CapacityResultVO {
+    private String provinceName;// 网省名称
     private String computingPowerNumber;// 算力服务器总数
     private String cardNumber; // 卡数
     private String computingPowerUtilization; // 算力容量

@@ -2,7 +2,6 @@ package com.nari.cap.infrastructure.adapter.repository.capacity;
 
 import com.nari.cap.domain.capacity.model.valobj.CapacityQueryVO;
 import com.nari.cap.domain.capacity.model.valobj.CapacityResultVO;
-import com.nari.cap.domain.capacity.model.valobj.ProvinceCapacityResultVO;
 import com.nari.cap.domain.capacity.service.ComputingPowerCapacityService;
 import com.nari.cap.domain.metric.model.entity.PromRegion;
 import com.nari.cap.domain.metric.service.PromRegionService;
@@ -19,6 +18,7 @@ import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -97,44 +97,86 @@ public class ComputingPowerCapacityServiceImpl implements ComputingPowerCapacity
     }
 
 
-    public List<ProvinceCapacityResultVO> queryAllProvinceCapacity(CapacityQueryVO capacityQueryVO) {
-        //查询所有算力容量 按省分组 ProvinceCapacityResultVO
-        List<ProvinceCapacityResultVO> provinceCapacityResultVOList = new ArrayList<>();
-        List<ProvinceMetricsQueryVO> queryVOList = new ArrayList<>();
+    public List<CapacityResultVO> queryAllProvinceCapacity(CapacityQueryVO capacityQueryVO) {
         String queryTime = capacityQueryVO.getTimeRange()[1];
         String region = DashboardConstant.CITY;
-        ProvinceMetricsQueryVO computingPowerAllocatedTotal = new ProvinceMetricsQueryVO();
-        computingPowerAllocatedTotal.setMetricName(MonitorMetricConst.COMPUTING_POWER_TOTAL);
-        queryVOList.add(computingPowerAllocatedTotal);
-        Map<String, PrometheusResultVO> metricResultMap = prometheusService.queryMetricsByMetricName(queryVOList, region, queryTime);
-        if (metricResultMap == null || metricResultMap.isEmpty()) {
-            return provinceCapacityResultVOList;
-        }
-        PrometheusResultVO resultVO = metricResultMap.get(MonitorMetricConst.COMPUTING_POWER_TOTAL);
-        if (resultVO == null || resultVO.getResult() == null || resultVO.getResult().isEmpty()) {
-            return provinceCapacityResultVOList;
-        }
+        List<ProvinceMetricsQueryVO> queryVOList = new ArrayList<>();
+        //查询 server_total	服务器总数
+        ProvinceMetricsQueryVO serverTotal = new ProvinceMetricsQueryVO();
 
-        Map<String, Double> provinceCapacityMap = new LinkedHashMap<>();
+        serverTotal.setMetricName(MonitorMetricConst.SERVER_TOTAL);
+        queryVOList.add(serverTotal);
+
+        //查询ai_card_total	加速卡总数
+        ProvinceMetricsQueryVO cardTotal = new ProvinceMetricsQueryVO();
+        cardTotal.setMetricName(MonitorMetricConst.AI_CARD_TOTAL);
+        queryVOList.add(cardTotal);
+
+        //查询computing_power_total
+        ProvinceMetricsQueryVO computingPowerTotal = new ProvinceMetricsQueryVO();
+        computingPowerTotal.setMetricName(MonitorMetricConst.COMPUTING_POWER_TOTAL);
+        queryVOList.add(computingPowerTotal);
+
+        //查询computing_power_allocated_total	已分配算力容量（PFLOPS）
+        ProvinceMetricsQueryVO computingPowerAllocatedTotal = new ProvinceMetricsQueryVO();
+        computingPowerAllocatedTotal.setMetricName(MonitorMetricConst.COMPUTING_POWER_ALLOCATED_TOTAL);
+        queryVOList.add(computingPowerAllocatedTotal);
+
+        Map<String, PrometheusResultVO> metricResultMap = prometheusService.queryMetricsByMetricName(queryVOList, region, queryTime);
+
+        List<CapacityResultVO> capacityResultVOList = new ArrayList<>();
+        Map<String, Double> serverTotalMap = sumMetricLatestValueByProvince(metricResultMap, MonitorMetricConst.SERVER_TOTAL);
+        Map<String, Double> cardTotalMap = sumMetricLatestValueByProvince(metricResultMap, MonitorMetricConst.AI_CARD_TOTAL);
+        Map<String, Double> computingPowerTotalMap = sumMetricLatestValueByProvince(metricResultMap, MonitorMetricConst.COMPUTING_POWER_TOTAL);
+        Map<String, Double> allocatedComputingPowerMap = sumMetricLatestValueByProvince(metricResultMap, MonitorMetricConst.COMPUTING_POWER_ALLOCATED_TOTAL);
+
+        Set<String> provinceCodes = new LinkedHashSet<>();
+        provinceCodes.addAll(serverTotalMap.keySet());
+        provinceCodes.addAll(cardTotalMap.keySet());
+        provinceCodes.addAll(computingPowerTotalMap.keySet());
+        provinceCodes.addAll(allocatedComputingPowerMap.keySet());
+
+        Map<String, String> provinceNameMap = resolveProvinceNames(provinceCodes);
+        for (String provinceCode : provinceCodes) {
+            double serverTotalValue = getMapValue(serverTotalMap, provinceCode);
+            double cardTotalValue = getMapValue(cardTotalMap, provinceCode);
+            double computingPowerTotalValue = getMapValue(computingPowerTotalMap, provinceCode);
+            double allocatedComputingPowerValue = getMapValue(allocatedComputingPowerMap, provinceCode);
+            double unallocatedComputingPowerValue = computingPowerTotalValue - allocatedComputingPowerValue;
+
+            CapacityResultVO capacityResultVO = new CapacityResultVO();
+            capacityResultVO.setProvinceName(provinceNameMap.get(provinceCode));
+            capacityResultVO.setComputingPowerNumber(formatValue(serverTotalValue));
+            capacityResultVO.setCardNumber(formatValue(cardTotalValue));
+            capacityResultVO.setComputingPowerUtilization(formatValue(computingPowerTotalValue));
+            capacityResultVO.setAllocatedComputingPower(formatValue(allocatedComputingPowerValue));
+            capacityResultVO.setAllocatedComputingPowerRate(formatRate(calculateRate(allocatedComputingPowerValue, computingPowerTotalValue)));
+            capacityResultVO.setUnallocatedComputingPower(formatValue(unallocatedComputingPowerValue));
+            capacityResultVO.setUnallocatedComputingPowerRate(formatRate(calculateRate(unallocatedComputingPowerValue, computingPowerTotalValue)));
+            capacityResultVOList.add(capacityResultVO);
+        }
+        return capacityResultVOList;
+    }
+
+    private Map<String, Double> sumMetricLatestValueByProvince(Map<String, PrometheusResultVO> metricResultMap, String metricName) {
+        Map<String, Double> result = new LinkedHashMap<>();
+        if (metricResultMap == null || metricResultMap.isEmpty()) {
+            return result;
+        }
+        PrometheusResultVO resultVO = metricResultMap.get(metricName);
+        if (resultVO == null || resultVO.getResult() == null || resultVO.getResult().isEmpty()) {
+            return result;
+        }
         for (Map<String, Object> resultItem : resultVO.getResult()) {
             String provinceCode = extractProvinceCode(resultItem);
             if (provinceCode == null || provinceCode.isEmpty()) {
                 continue;
             }
-            Double currentValue = provinceCapacityMap.get(provinceCode);
-            provinceCapacityMap.put(provinceCode, (currentValue == null ? 0D : currentValue) + extractLatestValue(resultItem));
+            Double currentValue = result.get(provinceCode);
+            result.put(provinceCode, (currentValue == null ? 0D : currentValue) + extractLatestValue(resultItem));
         }
-
-        Map<String, String> provinceNameMap = resolveProvinceNames(provinceCapacityMap.keySet());
-        for (Map.Entry<String, Double> entry : provinceCapacityMap.entrySet()) {
-            ProvinceCapacityResultVO provinceCapacityResultVO = new ProvinceCapacityResultVO();
-            provinceCapacityResultVO.setProvinceName(provinceNameMap.get(entry.getKey()));
-            provinceCapacityResultVO.setCapacityValue(formatValue(entry.getValue()));
-            provinceCapacityResultVOList.add(provinceCapacityResultVO);
-        }
-        return provinceCapacityResultVOList;
+        return result;
     }
-
 
     @SuppressWarnings("unchecked")
     private String extractProvinceCode(Map<String, Object> resultItem) {
@@ -178,6 +220,10 @@ public class ComputingPowerCapacityServiceImpl implements ComputingPowerCapacity
         return provinceNameMap;
     }
 
+    private double getMapValue(Map<String, Double> map, String key) {
+        Double value = map.get(key);
+        return value == null ? 0D : value;
+    }
 
     private double sumMetricLatestValue(Map<String, PrometheusResultVO> metricResultMap, String metricName) {
         if (metricResultMap == null || metricResultMap.isEmpty()) {

@@ -3,7 +3,6 @@ package com.nari.cap.trigger.http;
 
 import com.nari.cap.domain.capacity.model.valobj.CapacityQueryVO;
 import com.nari.cap.domain.capacity.model.valobj.CapacityResultVO;
-import com.nari.cap.domain.capacity.model.valobj.ProvinceCapacityResultVO;
 import com.nari.cap.domain.capacity.service.ComputingPowerCapacityService;
 import com.nari.cap.types.common.Response;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -34,7 +33,7 @@ public class ComputingPowerCapacityController {
     }
 
     @PostMapping("/queryAllProvinceCapacity")
-    public Response<List<ProvinceCapacityResultVO>> queryAllProvinceCapacity(@RequestBody CapacityQueryVO capacityQueryVO) {
+    public Response<List<CapacityResultVO>> queryAllProvinceCapacity(@RequestBody CapacityQueryVO capacityQueryVO) {
 //        computing_power_total	算力容量（PFLOPS）
 //        computing_power_allocated_total	已分配算力容量（PFLOPS）
 //        server_total	服务器总数
