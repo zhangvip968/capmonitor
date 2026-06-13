@@ -2,6 +2,7 @@ package com.nari.cap.trigger.http;
 
 
 import com.nari.cap.domain.capacity.model.valobj.CapacityQueryVO;
+import com.nari.cap.domain.capacity.model.valobj.CapacityRatioResultVO;
 import com.nari.cap.domain.capacity.model.valobj.CapacityResultVO;
 import com.nari.cap.domain.capacity.service.ComputingPowerCapacityService;
 import com.nari.cap.types.common.Response;
@@ -30,6 +31,11 @@ public class ComputingPowerCapacityController {
 //        ai_card_total	加速卡总数
 
         return Response.success(computingPowerCapacityService.overallStatistics(capacityQueryVO));
+    }
+
+    @PostMapping("/getBrandCapacityRatio")
+    public Response<List<CapacityRatioResultVO>> getBrandCapacityRatio(@RequestBody CapacityQueryVO capacityQueryVO) {
+        return Response.success(computingPowerCapacityService.getBrandCapacityRatio(capacityQueryVO));
     }
 
     @PostMapping("/queryAllProvinceCapacity")

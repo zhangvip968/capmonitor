@@ -1,6 +1,7 @@
 package com.nari.cap.infrastructure.adapter.repository.capacity;
 
 import com.nari.cap.domain.capacity.model.valobj.CapacityQueryVO;
+import com.nari.cap.domain.capacity.model.valobj.CapacityRatioResultVO;
 import com.nari.cap.domain.capacity.model.valobj.CapacityResultVO;
 import com.nari.cap.domain.capacity.service.ComputingPowerCapacityService;
 import com.nari.cap.domain.metric.model.entity.PromRegion;
@@ -91,9 +92,40 @@ public class ComputingPowerCapacityServiceImpl implements ComputingPowerCapacity
         return capacityResultVO;
     }
 
-    public List<CapacityResultVO> getBrandCapacityRatio(CapacityQueryVO capacityQueryVO) {
+    public List<CapacityRatioResultVO> getBrandCapacityRatio(CapacityQueryVO capacityQueryVO) {
+        //computing_power_total	算力容量（PFLOPS）	{province="1",chip_type="npu", chip_model="910B"}
+        String queryTime = capacityQueryVO.getTimeRange()[1];
+        String region = capacityQueryVO.getProvinceId();
+        Map<String, String> variables = new HashMap<>();
+        if (!DashboardConstant.ALL_PROVINCE.equals(capacityQueryVO.getProvinceId())) {
+            variables.put("province", capacityQueryVO.getProvinceId());
+            region = DashboardConstant.CITY;
+        }
 
-        return null;
+        List<ProvinceMetricsQueryVO> queryVOList = new ArrayList<>();
+        ProvinceMetricsQueryVO computingPowerTotal = new ProvinceMetricsQueryVO();
+        computingPowerTotal.setVariables(variables);
+        computingPowerTotal.setMetricName(MonitorMetricConst.COMPUTING_POWER_TOTAL);
+        queryVOList.add(computingPowerTotal);
+
+        Map<String, PrometheusResultVO> metricResultMap = prometheusService.queryMetricsByMetricName(queryVOList, region, queryTime);
+        Map<String, Double> brandCapacityMap = sumMetricLatestValueByLabel(metricResultMap,
+                MonitorMetricConst.COMPUTING_POWER_TOTAL, "chip_type");
+        double totalCapacity = 0D;
+        for (Double capacityValue : brandCapacityMap.values()) {
+            totalCapacity += capacityValue == null ? 0D : capacityValue;
+        }
+
+        List<CapacityRatioResultVO> resultVOList = new ArrayList<>();
+        for (Map.Entry<String, Double> entry : brandCapacityMap.entrySet()) {
+            double capacityValue = entry.getValue() == null ? 0D : entry.getValue();
+            CapacityRatioResultVO resultVO = new CapacityRatioResultVO();
+            resultVO.setBrandName(entry.getKey());
+            resultVO.setCapacityValue(formatValue(capacityValue));
+            resultVO.setCapacityRate(formatRate(calculateRate(capacityValue, totalCapacity)));
+            resultVOList.add(resultVO);
+        }
+        return resultVOList;
     }
 
 
@@ -176,6 +208,44 @@ public class ComputingPowerCapacityServiceImpl implements ComputingPowerCapacity
             result.put(provinceCode, (currentValue == null ? 0D : currentValue) + extractLatestValue(resultItem));
         }
         return result;
+    }
+
+    private Map<String, Double> sumMetricLatestValueByLabel(Map<String, PrometheusResultVO> metricResultMap,
+                                                           String metricName, String labelName) {
+        Map<String, Double> result = new LinkedHashMap<>();
+        if (metricResultMap == null || metricResultMap.isEmpty()) {
+            return result;
+        }
+        PrometheusResultVO resultVO = metricResultMap.get(metricName);
+        if (resultVO == null || resultVO.getResult() == null || resultVO.getResult().isEmpty()) {
+            return result;
+        }
+        for (Map<String, Object> resultItem : resultVO.getResult()) {
+            String labelValue = extractMetricLabel(resultItem, labelName);
+            if (labelValue == null || labelValue.isEmpty()) {
+                continue;
+            }
+            Double currentValue = result.get(labelValue);
+            result.put(labelValue, (currentValue == null ? 0D : currentValue) + extractLatestValue(resultItem));
+        }
+        return result;
+    }
+
+    @SuppressWarnings("unchecked")
+    private String extractMetricLabel(Map<String, Object> resultItem, String labelName) {
+        if (resultItem == null) {
+            return null;
+        }
+        Object metricObj = resultItem.get("metric");
+        if (!(metricObj instanceof Map)) {
+            return null;
+        }
+        Map<String, Object> metric = (Map<String, Object>) metricObj;
+        Object labelValue = metric.get(labelName);
+        if (labelValue == null && "chip_type".equals(labelName)) {
+            labelValue = metric.get("chipType");
+        }
+        return labelValue == null ? null : String.valueOf(labelValue);
     }
 
     @SuppressWarnings("unchecked")
