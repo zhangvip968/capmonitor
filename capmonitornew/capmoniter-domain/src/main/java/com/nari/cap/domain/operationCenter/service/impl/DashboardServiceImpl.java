@@ -360,8 +360,8 @@ public class DashboardServiceImpl implements DashboardService {
             Map<String, Double> metricsMap = new LinkedHashMap<>();
             for (int i = 0; i < metrics.size(); i++) {
                 ComputePowerMetricEnum metricEnum = metrics.get(i);
-                double val = metricDateMaps.get(i).getOrDefault(date, 60 + ThreadLocalRandom.current().nextDouble(10));
-//                double val = metricDateMaps.get(i).getOrDefault(date, 0.0);
+//                double val = metricDateMaps.get(i).getOrDefault(date, 60 + ThreadLocalRandom.current().nextDouble(10));
+                double val = metricDateMaps.get(i).getOrDefault(date, 0.0);
                 metricsMap.put(metricEnum.getFieldKey(), val);
             }
             points.add(TrendPointVO.builder().time(date).metrics(metricsMap).build());
@@ -374,8 +374,8 @@ public class DashboardServiceImpl implements DashboardService {
             Map<String, Double> dateMap = metricDateMaps.get(i);
             List<Double> vals = new ArrayList<>(dates.size());
             for (String date : dates) {
-//                vals.add(dateMap.getOrDefault(date, 0.0));
-                vals.add(dateMap.getOrDefault(date, 60 + ThreadLocalRandom.current().nextDouble(10)));
+                vals.add(dateMap.getOrDefault(date, 0.0));
+//                vals.add(dateMap.getOrDefault(date, 60 + ThreadLocalRandom.current().nextDouble(10)));
             }
             series.add(TrendSeriesVO.builder()
                     .metricName(metricEnum.getMetricName())
@@ -488,9 +488,9 @@ public class DashboardServiceImpl implements DashboardService {
             log.warn("Query province ranking failed, fallback to mock", e);
         }
 
-//        if (result.isEmpty() && dashboardMockService != null) {
+        if (result.isEmpty() && dashboardMockService != null) {
             result = dashboardMockService.generateMockProvinceRanking();
-//        }
+        }
 
         result.sort((a, b) -> Double.compare(b.getValue(), a.getValue()));
         for (int i = 0; i < result.size(); i++) {
