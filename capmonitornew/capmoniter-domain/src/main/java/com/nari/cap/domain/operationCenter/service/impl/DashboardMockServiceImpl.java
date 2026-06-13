@@ -8,7 +8,9 @@ import com.nari.cap.domain.prometheus.enums.ComputePowerMetricEnum;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
@@ -78,12 +80,22 @@ public class DashboardMockServiceImpl implements DashboardMockService {
                 "甘肃省", "青海省", "宁夏回族自治区", "新疆维吾尔自治区", "台湾省",
                 "香港特别行政区", "澳门特别行政区"
         };
+        List<ComputePowerMetricEnum> cpoMetrics = ComputePowerMetricEnum.getByMetricType("CPO");
         for (int i = 0; i < provinceCodes.length; i++) {
-            double value = 40 + ThreadLocalRandom.current().nextDouble(50);
+            // 为每个省份生成5个指标的模拟利用率
+            Map<String, Double> metricsMap = new LinkedHashMap<>();
+            for (ComputePowerMetricEnum metric : cpoMetrics) {
+                double v = generateMockValue(metric) + ThreadLocalRandom.current().nextDouble(-5, 5);
+                v = Math.max(20, Math.min(100, v));
+                metricsMap.put(metric.getFieldKey(), Math.round(v * 10) / 10.0);
+            }
+            // 用 coreRateAvg 作为排序依据值
+            double value = metricsMap.getOrDefault(ComputePowerMetricEnum.CORE_RATE_AVG.getFieldKey(), 0.0);
             result.add(ProvinceRankingVO.builder()
                     .provinceCode(provinceCodes[i])
                     .provinceName(provinceNames[i])
-                    .value(Math.round(value * 10) / 10.0)
+                    .value(value)
+                    .metrics(metricsMap)
                     .build());
         }
         return result;

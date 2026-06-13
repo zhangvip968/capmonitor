@@ -6,11 +6,7 @@ import com.nari.cap.domain.operationCenter.service.DashboardService;
 import com.nari.cap.domain.prometheus.adapter.repository.IPromMetricLibRepository;
 import com.nari.cap.domain.prometheus.enums.ComputePowerMetricEnum;
 import com.nari.cap.domain.prometheus.model.entity.PromMetricLibEntity;
-import com.nari.cap.domain.prometheus.model.valobj.PrometheusResultVO;
-import com.nari.cap.domain.prometheus.model.valobj.ProvinceMetricDataVO;
-import com.nari.cap.domain.prometheus.model.valobj.ProvinceMetricResultVO;
-import com.nari.cap.domain.prometheus.model.valobj.ProvinceMetricsQueryVO;
-import com.nari.cap.domain.prometheus.model.valobj.ProvinceRangeMetricsResultVO;
+import com.nari.cap.domain.prometheus.model.valobj.*;
 import com.nari.cap.domain.prometheus.service.PrometheusService;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
@@ -357,11 +353,12 @@ public class DashboardServiceImpl implements DashboardService {
      * 查询省市排名（二级单位算力利用率）
      * <p>
      * 查询所有 metricType=CPO 的枚举指标，按省份聚合后，
-     * 取每省所有指标 value 的均值作为排名依据，结果按均值降序排列。
+     * 每个省份返回5个指标的利用率 metrics map（无数据补0），
+     * 并取 coreRateAvg 作为排名依据，结果按其值降序排列。
      * <p>
      * 查询模式：
      * <ul>
-     *   <li>start/end/step 均非空时：使用区间查询，取每省各指标最后一个采样点的均值</li>
+     *   <li>start/end/step 均非空时：使用区间查询，取每省各指标最后一个采样点</li>
      *   <li>否则：使用即时查询（当前时间点）</li>
      * </ul>
      * 查不到真实数据时生成模拟排名数据。
@@ -369,14 +366,18 @@ public class DashboardServiceImpl implements DashboardService {
      * @param start 开始时间（可为空）
      * @param end   结束时间（可为空）
      * @param step  步长（可为空）
-     * @return 省市排名列表
+     * @return 省市排名列表，每条含5个指标利用率
      */
     private List<ProvinceRankingVO> queryProvinceRanking(String start, String end, String step) {
         List<ProvinceRankingVO> result = new ArrayList<>();
+        // CPO 类型指标列表，固定顺序
+        List<ComputePowerMetricEnum> cpoMetrics = ComputePowerMetricEnum.getByMetricType("CPO");
+        // metricName → enum 映射，用于结果回填
+        Map<String, ComputePowerMetricEnum> metricNameEnumMap = cpoMetrics.stream()
+                .collect(Collectors.toMap(ComputePowerMetricEnum::getMetricName, m -> m));
         try {
             // 构建所有 CPO 类型指标的查询列表
-            List<ProvinceMetricsQueryVO> queryVOList = ComputePowerMetricEnum.getByMetricType("CPO")
-                    .stream()
+            List<ProvinceMetricsQueryVO> queryVOList = cpoMetrics.stream()
                     .map(metric -> {
                         ProvinceMetricsQueryVO vo = new ProvinceMetricsQueryVO();
                         vo.setMetricName(metric.getMetricName());
@@ -385,50 +386,58 @@ public class DashboardServiceImpl implements DashboardService {
                     })
                     .collect(Collectors.toList());
 
-            // 有时间范围时使用区间查询，取最后一个采样点均值；否则使用即时查询
+            // 有时间范围时使用区间查询；否则使用即时查询
             boolean useRange = StringUtils.isNotBlank(start)
                     && StringUtils.isNotBlank(end)
                     && StringUtils.isNotBlank(step);
 
             if (useRange) {
-                // 区间查询：按省份聚合，取每指标最后一个采样点，再对所有指标求均值
+                // 区间查询：按省份聚合，取每指标最后一个采样点，构建5指标 metrics map
                 List<ProvinceRangeMetricsResultVO> rangeResults = prometheusService.queryRangeMetricsByProvinceGrouped(
                         queryVOList, DEFAULT_METRIC_REGION, start, end, step);
                 if (rangeResults != null) {
                     for (ProvinceRangeMetricsResultVO pr : rangeResults) {
-                        if (pr.getMetrics() == null || pr.getMetrics().isEmpty()) {
-                            continue;
+                        // 构建 metricName → 最后采样值 映射
+                        Map<String, Double> metricValueMap = new LinkedHashMap<>();
+                        if (pr.getMetrics() != null) {
+                            for (ProvinceMetricRangeDataVO d : pr.getMetrics()) {
+                                if (d.getValues() != null && d.getValues().length > 0) {
+                                    metricValueMap.put(d.getHqMetricCode(), d.getValues()[d.getValues().length - 1]);
+                                }
+                            }
                         }
-                        double avgValue = pr.getMetrics().stream()
-                                .filter(d -> d.getValues() != null && d.getValues().length > 0)
-                                .mapToDouble(d -> d.getValues()[d.getValues().length - 1])
-                                .average()
-                                .orElse(0D);
+                        Map<String, Double> metricsMap = buildProvinceMetricsMap(cpoMetrics, metricNameEnumMap, metricValueMap);
+                        double sortValue = getSortValue(metricsMap);
                         result.add(ProvinceRankingVO.builder()
                                 .provinceCode(pr.getProvinceCode())
                                 .provinceName(pr.getProvinceName())
-                                .value(Math.round(avgValue * 10) / 10.0)
+                                .value(sortValue)
+                                .metrics(metricsMap)
                                 .build());
                     }
                 }
             } else {
-                // 即时查询
+                // 即时查询：按省份聚合，构建5指标 metrics map
                 List<ProvinceMetricResultVO> provinceResults = prometheusService.queryMetricsByProvinceGrouped(
                         queryVOList, DEFAULT_METRIC_REGION, null);
                 if (provinceResults != null) {
                     for (ProvinceMetricResultVO pr : provinceResults) {
-                        if (pr.getMetrics() == null || pr.getMetrics().isEmpty()) {
-                            continue;
+                        // 构建 metricName → 采样值 映射
+                        Map<String, Double> metricValueMap = new LinkedHashMap<>();
+                        if (pr.getMetrics() != null) {
+                            for (ProvinceMetricDataVO d : pr.getMetrics()) {
+                                if (d.getValue() != null) {
+                                    metricValueMap.put(d.getHqMetricCode(), d.getValue());
+                                }
+                            }
                         }
-                        double avgValue = pr.getMetrics().stream()
-                                .filter(d -> d.getValue() != null)
-                                .mapToDouble(ProvinceMetricDataVO::getValue)
-                                .average()
-                                .orElse(0D);
+                        Map<String, Double> metricsMap = buildProvinceMetricsMap(cpoMetrics, metricNameEnumMap, metricValueMap);
+                        double sortValue = getSortValue(metricsMap);
                         result.add(ProvinceRankingVO.builder()
                                 .provinceCode(pr.getProvinceCode())
                                 .provinceName(pr.getProvinceName())
-                                .value(Math.round(avgValue * 10) / 10.0)
+                                .value(sortValue)
+                                .metrics(metricsMap)
                                 .build());
                     }
                 }
@@ -446,6 +455,49 @@ public class DashboardServiceImpl implements DashboardService {
             result.get(i).setRank(i + 1);
         }
         return result;
+    }
+
+    /**
+     * 根据指标值映射构建省份5指标 metrics map，无数据补0
+     * <p>
+     * hqMetricCode 与 metricName 一致时直接匹配；匹配不到时按枚举顺序对应。
+     *
+     * @param cpoMetrics       CPO指标枚举列表（有序）
+     * @param metricNameEnumMap metricName → 枚举映射
+     * @param metricValueMap   hqMetricCode → 采样值映射（来自查询结果）
+     * @return 有序 camelCase → 利用率值 的 Map，缺失指标补0
+     */
+    private Map<String, Double> buildProvinceMetricsMap(List<ComputePowerMetricEnum> cpoMetrics,
+                                                         Map<String, ComputePowerMetricEnum> metricNameEnumMap,
+                                                         Map<String, Double> metricValueMap) {
+        Map<String, Double> metricsMap = new LinkedHashMap<>();
+        for (ComputePowerMetricEnum metric : cpoMetrics) {
+            // hqMetricCode 通常与 metricName 相同，直接按 metricName 查找
+            Double val = metricValueMap.get(metric.getMetricName());
+            double rounded = val != null ? Math.round(val * 10) / 10.0 : 0.0;
+            metricsMap.put(metric.getFieldKey(), rounded);
+        }
+        return metricsMap;
+    }
+
+    /**
+     * 从省份 metrics map 中取 coreRateAvg 作为排序值；
+     * 若不存在则取所有指标均值。
+     *
+     * @param metricsMap 省份5指标利用率 map
+     * @return 排序依据值
+     */
+    private double getSortValue(Map<String, Double> metricsMap) {
+        String sortKey = ComputePowerMetricEnum.CORE_RATE_AVG.getFieldKey();
+        if (metricsMap.containsKey(sortKey) && metricsMap.get(sortKey) > 0) {
+            return metricsMap.get(sortKey);
+        }
+        // 降级：取所有非0指标均值
+        return metricsMap.values().stream()
+                .filter(v -> v != null && v > 0)
+                .mapToDouble(Double::doubleValue)
+                .average()
+                .orElse(0D);
     }
 
     /**
