@@ -62,6 +62,7 @@ public class DashboardController {
             return Response.fail("end不能为空");
         }
         List<OverallStatVO> result = dashboardService.queryOverallStats(
+                request.getRegionCode(),
                 request.getStart(), request.getEnd(), request.getStep());
         return Response.success(result);
     }

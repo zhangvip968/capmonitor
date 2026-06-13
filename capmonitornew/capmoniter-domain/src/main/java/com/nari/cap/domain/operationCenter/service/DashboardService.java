@@ -24,6 +24,6 @@ public interface DashboardService {
      * @param step  步长，可为空，为空时默认 "1d"
      * @return 5个指标的统计卡片列表
      */
-    List<OverallStatVO> queryOverallStats(String start, String end, String step);
+    List<OverallStatVO> queryOverallStats(String regionCode, String start, String end, String step);
 
 }
