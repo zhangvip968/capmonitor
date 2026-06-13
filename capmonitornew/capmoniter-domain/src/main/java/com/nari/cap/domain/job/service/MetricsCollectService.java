@@ -1,20 +1,16 @@
 package com.nari.cap.domain.job.service;
 
 
-import com.alibaba.fastjson.JSONObject;
 import com.nari.cap.domain.job.model.entity.VmMetric;
-import com.nari.cap.domain.metric.model.entity.PromRegion;
 import com.nari.cap.domain.metric.service.PromRegionService;
+import com.nari.cap.domain.prometheus.PrometheusRemoteWriterService;
 import com.nari.cap.domain.prometheus.adapter.repository.IPrometheusRepository;
 import com.nari.cap.domain.prometheus.adapter.repository.IVictoriaMetricsRepository;
 import com.nari.cap.domain.prometheus.adapter.repository.IVmAgentSender;
-import com.nari.cap.domain.prometheus.PrometheusRemoteWriterService;
 import com.nari.cap.domain.prometheus.model.entity.PromMetricLibEntity;
-import com.nari.cap.domain.prometheus.model.valobj.PrometheusQueryVO;
 import com.nari.cap.domain.prometheus.model.valobj.PrometheusResultVO;
 import com.nari.cap.domain.prometheus.service.PrometheusService;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.collections4.CollectionUtils;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
@@ -1051,12 +1047,12 @@ public class MetricsCollectService {
         futureList.add(asyncMockAndBuild("model_input_token_total",
                 Arrays.asList(
                         createLabels("province", "1")
-                ),294404.5382, now));
+                ),29.44045382, now));
 
         futureList.add(asyncMockAndBuild("model_output_token_total",
                 Arrays.asList(
                         createLabels("province", "1")
-                ), 42132.4228, now));
+                ), 4.21324228, now));
 
         futureList.add(asyncMockAndBuild("model_business_app",
                 Arrays.asList(

@@ -9,6 +9,7 @@ import com.nari.cap.domain.prometheus.adapter.repository.IPromMetricLibRepositor
 import com.nari.cap.domain.prometheus.adapter.repository.IPrometheusRepository;
 import com.nari.cap.domain.prometheus.adapter.repository.IVictoriaMetricsRepository;
 import com.nari.cap.domain.prometheus.model.entity.PromMetricLibEntity;
+import com.nari.cap.domain.prometheus.model.proto.MetricQueryTaskResult;
 import com.nari.cap.domain.prometheus.model.valobj.MetricsResultVO;
 import com.nari.cap.domain.prometheus.model.valobj.PrometheusQueryVO;
 import com.nari.cap.domain.prometheus.model.valobj.PrometheusRangeQueryVO;
@@ -904,6 +905,58 @@ public class PrometheusService {
             this.transformedVO = transformedVO;
             this.success = success;
         }
+    }
+
+    public Map<String, PrometheusResultVO> queryMetricsByMetricName(
+            List<ProvinceMetricsQueryVO> queryVOList, String region, String time) {
+        // Step 1: 从DB匹配每个指标的配置
+        List<PromMetricLibEntity> entities = new ArrayList<>();
+        for (ProvinceMetricsQueryVO provinceMetricsQueryVO : queryVOList) {
+            String metricName = provinceMetricsQueryVO.getMetricName();
+            if (metricName == null || metricName.trim().isEmpty()) {
+                continue;
+            }
+            Map<String, String> variables = provinceMetricsQueryVO.getVariables();
+            PromMetricLibEntity entity = promMetricLibRepository.queryByRegionAndMetricName(region, metricName);
+            if (entity == null) {
+                log.warn("Metric config not found, metricName={}, region={}", metricName, region);
+                continue;
+            }
+            entity.setVariables(variables);
+            entities.add(entity);
+        }
+        if (entities.isEmpty()) {
+            log.warn("No metric config found for any of the requested metrics, region={}", region);
+            return Collections.emptyMap();
+        }
+
+        // Step 2: 多线程并发查询 VictoriaMetrics
+        List<CompletableFuture<MetricQueryTaskResult>> futureList = new ArrayList<>();
+        for (PromMetricLibEntity entity : entities) {
+            futureList.add(asyncQueryVictoriaMetricsAndTransform(entity, time, entity.getVariables()));
+        }
+
+        // Step 3: 等待全部完成，过滤成功结果
+        List<MetricQueryTaskResult> taskResults = CompletableFuture
+                .allOf(futureList.toArray(new CompletableFuture[0]))
+                .thenApply(v -> futureList.stream()
+                        .map(CompletableFuture::join)
+                        .filter(Objects::nonNull)
+                        .filter(r -> r.success && r.transformedVO != null
+                                && r.transformedVO.getResult() != null)
+                        .collect(Collectors.toList()))
+                .join();
+
+        if (taskResults.isEmpty()) {
+            log.warn("All VM queries returned no data, region={}", region);
+            return Collections.emptyMap();
+        }
+
+        Map<String, PrometheusResultVO>  prometheusResultVOMap = new HashMap<>();
+        taskResults.forEach(taskResult -> {
+            prometheusResultVOMap.put(taskResult.entity.getMetricName(),taskResult.transformedVO);
+        });
+        return prometheusResultVOMap;
     }
 
     public List<ProvinceMetricResultVO> queryMetricsByProvinceGrouped(

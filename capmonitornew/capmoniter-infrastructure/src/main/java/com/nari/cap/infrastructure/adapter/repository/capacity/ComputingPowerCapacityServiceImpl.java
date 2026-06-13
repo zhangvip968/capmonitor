@@ -1,0 +1,171 @@
+package com.nari.cap.infrastructure.adapter.repository.capacity;
+
+import com.nari.cap.domain.capacity.model.valobj.CapacityQueryVO;
+import com.nari.cap.domain.capacity.model.valobj.CapacityResultVO;
+import com.nari.cap.domain.capacity.service.ComputingPowerCapacityService;
+import com.nari.cap.domain.prometheus.model.valobj.PrometheusResultVO;
+import com.nari.cap.domain.prometheus.model.valobj.ProvinceMetricsQueryVO;
+import com.nari.cap.domain.prometheus.service.PrometheusService;
+import com.nari.cap.types.common.DashboardConstant;
+import com.nari.cap.types.common.MonitorMetricConst;
+import org.springframework.stereotype.Service;
+
+import javax.annotation.Resource;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+@Service
+public class ComputingPowerCapacityServiceImpl implements ComputingPowerCapacityService {
+
+    @Resource
+    PrometheusService prometheusService;
+
+    @Override
+    public CapacityResultVO overallStatistics(CapacityQueryVO capacityQueryVO) {
+        CapacityResultVO capacityResultVO = new CapacityResultVO();
+        String queryTime = capacityQueryVO.getTimeRange()[1];
+        Map<String, String> variables = new HashMap<>();
+        if (!DashboardConstant.ALL_PROVINCE.equals(capacityQueryVO.getProvinceId())) {
+            variables.put("province", capacityQueryVO.getProvinceId());
+        }
+
+        List<ProvinceMetricsQueryVO> queryVOList = new ArrayList<>();
+        //查询 server_total	服务器总数
+        ProvinceMetricsQueryVO serverTotal = new ProvinceMetricsQueryVO();
+
+        serverTotal.setVariables(variables);
+        serverTotal.setMetricName(MonitorMetricConst.SERVER_TOTAL);
+        queryVOList.add(serverTotal);
+
+        //查询ai_card_total	加速卡总数
+        ProvinceMetricsQueryVO cardTotal = new ProvinceMetricsQueryVO();
+        cardTotal.setVariables(variables);
+        cardTotal.setMetricName(MonitorMetricConst.AI_CARD_TOTAL);
+        queryVOList.add(cardTotal);
+
+        //查询computing_power_total
+        ProvinceMetricsQueryVO computingPowerTotal = new ProvinceMetricsQueryVO();
+        computingPowerTotal.setVariables(variables);
+        computingPowerTotal.setMetricName(MonitorMetricConst.COMPUTING_POWER_TOTAL);
+        queryVOList.add(computingPowerTotal);
+
+        //查询computing_power_allocated_total	已分配算力容量（PFLOPS）
+        ProvinceMetricsQueryVO computingPowerAllocatedTotal = new ProvinceMetricsQueryVO();
+        computingPowerAllocatedTotal.setVariables(variables);
+        computingPowerAllocatedTotal.setMetricName(MonitorMetricConst.COMPUTING_POWER_ALLOCATED_TOTAL);
+        queryVOList.add(computingPowerAllocatedTotal);
+
+        Map<String, PrometheusResultVO> metricResultMap = prometheusService.queryMetricsByMetricName(queryVOList, capacityQueryVO.getProvinceId(), queryTime);
+
+        double serverTotalValue = sumMetricLatestValue(metricResultMap, MonitorMetricConst.SERVER_TOTAL);
+        double cardTotalValue = sumMetricLatestValue(metricResultMap, MonitorMetricConst.AI_CARD_TOTAL);
+        double computingPowerTotalValue = sumMetricLatestValue(metricResultMap, MonitorMetricConst.COMPUTING_POWER_TOTAL);
+        double allocatedComputingPowerValue = sumMetricLatestValue(metricResultMap, MonitorMetricConst.COMPUTING_POWER_ALLOCATED_TOTAL);
+
+        double unallocatedComputingPowerValue = computingPowerTotalValue - allocatedComputingPowerValue;
+        double allocatedComputingPowerRate = calculateRate(allocatedComputingPowerValue, computingPowerTotalValue);
+        double unallocatedComputingPowerRate = calculateRate(unallocatedComputingPowerValue, computingPowerTotalValue);
+
+        capacityResultVO.setComputingPowerNumber(formatValue(serverTotalValue));
+        capacityResultVO.setCardNumber(formatValue(cardTotalValue));
+        capacityResultVO.setComputingPowerUtilization(formatValue(computingPowerTotalValue));
+        capacityResultVO.setAllocatedComputingPower(formatValue(allocatedComputingPowerValue));
+        capacityResultVO.setAllocatedComputingPowerRate(formatRate(allocatedComputingPowerRate));
+        capacityResultVO.setUnallocatedComputingPower(formatValue(unallocatedComputingPowerValue));
+        capacityResultVO.setUnallocatedComputingPowerRate(formatRate(unallocatedComputingPowerRate));
+
+        return capacityResultVO;
+    }
+
+    private double sumMetricLatestValue(Map<String, PrometheusResultVO> metricResultMap, String metricName) {
+        if (metricResultMap == null || metricResultMap.isEmpty()) {
+            return 0D;
+        }
+        PrometheusResultVO resultVO = metricResultMap.get(metricName);
+        if (resultVO == null || resultVO.getResult() == null || resultVO.getResult().isEmpty()) {
+            return 0D;
+        }
+        double total = 0D;
+        for (Map<String, Object> resultItem : resultVO.getResult()) {
+            total += extractLatestValue(resultItem);
+        }
+        return total;
+    }
+
+    private double extractLatestValue(Map<String, Object> resultItem) {
+        if (resultItem == null || resultItem.isEmpty()) {
+            return 0D;
+        }
+        Object valuesObj = resultItem.get("values");
+        if (valuesObj instanceof double[]) {
+            double[] values = (double[]) valuesObj;
+            return values.length == 0 ? 0D : values[values.length - 1];
+        }
+        if (valuesObj instanceof List) {
+            return extractLatestListValue((List<?>) valuesObj);
+        }
+        Object valueObj = resultItem.get("value");
+        if (valueObj instanceof List) {
+            List<?> valuePair = (List<?>) valueObj;
+            return valuePair.size() < 2 ? 0D : parseDouble(valuePair.get(1));
+        }
+        return parseDouble(valueObj);
+    }
+
+    private double extractLatestListValue(List<?> values) {
+        if (values.isEmpty()) {
+            return 0D;
+        }
+        Object latestValue = values.get(values.size() - 1);
+        if (latestValue instanceof List) {
+            List<?> valuePair = (List<?>) latestValue;
+            return valuePair.size() < 2 ? 0D : parseDouble(valuePair.get(1));
+        }
+        return parseDouble(latestValue);
+    }
+
+    private double parseDouble(Object value) {
+        if (value == null) {
+            return 0D;
+        }
+        if (value instanceof Number) {
+            return normalizeDouble(((Number) value).doubleValue());
+        }
+        try {
+            return normalizeDouble(Double.parseDouble(String.valueOf(value)));
+        } catch (NumberFormatException e) {
+            return 0D;
+        }
+    }
+
+    private double normalizeDouble(double value) {
+        if (Double.isNaN(value) || Double.isInfinite(value)) {
+            return 0D;
+        }
+        return value;
+    }
+
+    private double calculateRate(double part, double total) {
+        if (total == 0D) {
+            return 0D;
+        }
+        return part / total * 100D;
+    }
+
+    private String formatValue(double value) {
+        return BigDecimal.valueOf(value)
+                .stripTrailingZeros()
+                .toPlainString();
+    }
+
+    private String formatRate(double value) {
+        return BigDecimal.valueOf(value)
+                .setScale(2, RoundingMode.HALF_UP)
+                .stripTrailingZeros()
+                .toPlainString();
+    }
+}
