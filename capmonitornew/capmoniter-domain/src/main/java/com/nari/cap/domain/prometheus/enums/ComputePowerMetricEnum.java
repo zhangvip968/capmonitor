@@ -29,22 +29,28 @@ import java.util.stream.Collectors;
 public enum ComputePowerMetricEnum {
 
     /** 算力平均利用率 */
-    CORE_RATE_AVG("province-core-rate-avg", "算力平均利用率", "%", "CPO"),
+    CORE_RATE_AVG("province-core-rate-avg", "coreRateAvg", "算力平均利用率", "%", "CPO"),
 
     /** 算力平均利用率(工作时段) */
-    CORE_RATE_WORK_AVG("province-core-rate-work-avg", "算力平均利用率(工作时段)", "%", "CPO"),
+    CORE_RATE_WORK_AVG("province-core-rate-work-avg", "coreRateWorkAvg", "算力平均利用率(工作时段)", "%", "CPO"),
 
     /** 算力平均利用率(非工作时段) */
-    CORE_RATE_NOT_WORK_AVG("province-core-rate-not-work-avg", "算力平均利用率(非工作时段)", "%", "CPO"),
+    CORE_RATE_NOT_WORK_AVG("province-core-rate-not-work-avg", "coreRateNotWorkAvg", "算力平均利用率(非工作时段)", "%", "CPO"),
 
     /** 算力峰值利用率 */
-    CORE_RATE_MAX_AVG("province-core-rate-max-avg", "算力峰值利用率", "%", "CPO"),
+    CORE_RATE_MAX_AVG("province-core-rate-max-avg", "coreRateMaxAvg", "算力峰值利用率", "%", "CPO"),
 
     /** 显存平均利用率 */
-    MEMORY_AVG("province-memory-avg", "显存平均利用率", "%", "CPO");
+    MEMORY_AVG("province-memory-avg", "memoryAvg", "显存平均利用率", "%", "CPO");
 
     /** 指标英文名称，对应 prom_metric_lib.metric_name */
     private final String metricName;
+
+    /**
+     * 指标 camelCase 字段键，用于 TrendPointVO.metrics Map 的 key，
+     * 符合 Java 命名规范，如 "coreRateAvg"。
+     */
+    private final String fieldKey;
 
     /** 指标中文名称，对应 prom_metric_lib.metric_chn_name */
     private final String metricChnName;
