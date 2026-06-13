@@ -531,7 +531,7 @@ public class MetricsCollectService {
         // ---- computing_power_total：逐省推送，baseValue取真实算力值 ----
         for (Object[] row : PROVINCE_DATA) {
             String prov = (String) row[0];
-            double totalPflops = (Double) row[1] * 1e15;
+            double totalPflops = (Double) row[1];
             futureList.add(builder.build("computing_power_total",
                     java.util.Collections.singletonList(createLabels("province", prov)),
                     totalPflops, withVariance ? totalPflops * 0.01 : 0, 1, intervalMs));
@@ -540,7 +540,7 @@ public class MetricsCollectService {
         // ---- computing_power_allocated_total：已分配算力 = 总算力 × 算力利用率 / 100 ----
         for (Object[] row : PROVINCE_DATA) {
             String prov = (String) row[0];
-            double totalPflops     = (Double) row[1] * 1e15;
+            double totalPflops     = (Double) row[1];
             double utilizationPct  = (Double) row[4];
             double allocatedPflops = totalPflops * utilizationPct / 100.0;
             futureList.add(builder.build("computing_power_allocated_total",
