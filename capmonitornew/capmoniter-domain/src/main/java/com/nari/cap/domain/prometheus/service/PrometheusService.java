@@ -549,11 +549,12 @@ public class PrometheusService {
         }
 
         // 2. 清理未解析的变量：移除值中包含 $variable 占位符的标签过滤器
-        //    如 province="$province" 或 label="...${var}..." 整体移除，避免字面量查询
-        //    匹配 key="...$var..." 格式（含逗号分隔符）
-        resolved = resolved.replaceAll("\\w+=\"[^\"]*\\$[a-zA-Z_][^\"]*\"\\s*,?\\s*", "");
-        //    匹配 ,key="...$var..." 格式（前面的逗号也要去掉）
-        resolved = resolved.replaceAll(",\\s*\\w+=\"[^\"]*\\$[a-zA-Z_][^\"]*\"", "");
+        //    匹配 key=~"...$var..."、key="...$var..."、key!="...$var..."、key!~"...$var..." 四种操作符
+        //    如 cluster=~"$cluster" 在 variables 为空时整体移除，避免字面量查询
+        String UNRESOLVED_VAR_FILTER = "\\w+\\s*[=!]=?~?\\s*\"[^\"]*\\$[a-zA-Z_][^\"]*\"";
+        resolved = resolved.replaceAll(UNRESOLVED_VAR_FILTER + "\\s*,?\\s*", "");
+        //    匹配前面有逗号的情况
+        resolved = resolved.replaceAll(",\\s*" + UNRESOLVED_VAR_FILTER, "");
 
 //        // 2. 清理未解析的变量：将值中包含 $variable 或 ${variable} 占位符的部分替换为 .*
 //        //    如 province="$province" → province=".*"，保留标签过滤器但匹配任意值
@@ -1109,13 +1110,13 @@ public class PrometheusService {
                 double value = 0D;
                 double[] values = (double[]) resultItem.get("values");
                 if (values != null && values.length > 0) {
-                    value = values[values.length - 1];
+                    value = values[0];
                 }
 
                 long timestamp = 0L;
                 long[] timestamps = (long[]) resultItem.get("timestamps");
                 if (timestamps != null && timestamps.length > 0) {
-                    timestamp = timestamps[timestamps.length - 1];
+                    timestamp = timestamps[0];
                 }
 
                 // 提取剩余标签（排除__name__和省份标签）
