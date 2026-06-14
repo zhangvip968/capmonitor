@@ -1,6 +1,12 @@
 package com.nari.cap.trigger.http.model;
 
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.nari.cap.domain.prometheus.adapter.repository.IPromMetricLibRepository;
+import com.nari.cap.domain.prometheus.enums.ComputePowerMetricEnum;
+import com.nari.cap.domain.prometheus.model.entity.PromMetricLibEntity;
+import com.nari.cap.domain.prometheus.model.valobj.PrometheusQueryVO;
+import com.nari.cap.domain.prometheus.model.valobj.PrometheusResultVO;
+import com.nari.cap.domain.prometheus.service.PrometheusService;
 import com.nari.cap.trigger.http.model.ModelDailyTrend;
 import com.nari.cap.trigger.http.model.ModelDailyTrendMapper;
 import com.nari.cap.trigger.http.model.IModelDailyTrendService;
@@ -9,10 +15,16 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Service;
+
+import javax.annotation.Resource;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -24,11 +36,31 @@ public class ModelDailyTrendServiceImpl
 
     private final ModelDailyTrendMapper modelDailyTrendMapper;
 
+    @Resource
+    private PrometheusService prometheusService;
+
+    @Resource
+    private IPromMetricLibRepository promMetricLibRepository;
+
     @Override
     public ModelStatsVO getModelStats(String provinceCode, LocalDate startDate, LocalDate endDate) {
-//        // 处理省份编码
-//        String finalProvinceCode = (provinceCode == null || provinceCode.trim().isEmpty())
-//                ? "1" : provinceCode;
+
+//        List<String> metricNames = new ArrayList<>();
+//        List<PromMetricLibEntity> entities = promMetricLibRepository.queryByRegionAndMetricNames(
+//                null, metricNames);
+//        Map<String, String> baseVariables = new HashMap<>();
+//        if ((provinceCode != null && !provinceCode.isEmpty())) {
+//            if (!"1".equals(provinceCode)) {
+//                baseVariables.put("province", provinceCode);
+//            }
+//        }
+//
+//        // 使用已加载entity查询，不访问DB
+//        for(PromMetricLibEntity entity:entities){
+//            PrometheusResultVO vo = prometheusService.queryAndTransformEntity(
+//                    entity, endDate.toString(), null, baseVariables, true);
+//        }
+
 
         // 1. 获取当前周期统计数据
         ModelStatsVO stats = modelDailyTrendMapper.getModelStats(provinceCode, startDate, endDate);

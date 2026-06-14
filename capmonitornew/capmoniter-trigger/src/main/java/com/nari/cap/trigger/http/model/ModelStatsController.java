@@ -25,11 +25,11 @@ public class ModelStatsController {
             @Parameter(description = "省份编码，不传则查全网")
             @RequestParam(required = false) String provinceCode,
 
-            @Parameter(description = "开始日期，格式：yyyy-MM-dd")
-            @RequestParam(required = false)  @DateTimeFormat(pattern = "yyyy-MM-dd") LocalDate startDate,
+            @Parameter(description = "开始日期，格式：yyyy-MM-dd", required = true)
+            @RequestParam @DateTimeFormat(pattern = "yyyy-MM-dd") LocalDate startDate,
 
-            @Parameter(description = "结束日期，格式：yyyy-MM-dd")
-            @RequestParam(required = false)  @DateTimeFormat(pattern = "yyyy-MM-dd") LocalDate endDate
+            @Parameter(description = "结束日期，格式：yyyy-MM-dd", required = true)
+            @RequestParam @DateTimeFormat(pattern = "yyyy-MM-dd") LocalDate endDate
     ) {
         return modelDailyTrendService.getModelStats(provinceCode, startDate, endDate);
     }
@@ -43,11 +43,11 @@ public class ModelStatsController {
             @Parameter(description = "模型类型")
             @RequestParam(required = false) String modelType,
 
-            @Parameter(description = "开始日期，格式：yyyy-MM-dd")
-            @RequestParam(required = false)  @DateTimeFormat(pattern = "yyyy-MM-dd") LocalDate startDate,
+            @Parameter(description = "开始日期，格式：yyyy-MM-dd", required = true)
+            @RequestParam @DateTimeFormat(pattern = "yyyy-MM-dd") LocalDate startDate,
 
-            @Parameter(description = "结束日期，格式：yyyy-MM-dd")
-            @RequestParam(required = false)  @DateTimeFormat(pattern = "yyyy-MM-dd") LocalDate endDate
+            @Parameter(description = "结束日期，格式：yyyy-MM-dd", required = true)
+            @RequestParam @DateTimeFormat(pattern = "yyyy-MM-dd") LocalDate endDate
     ) {
         return modelDailyTrendService.getModelDetailStats(provinceCode, modelType, startDate, endDate);
     }
@@ -55,11 +55,11 @@ public class ModelStatsController {
     @GetMapping("/province-tokens")
     @Operation(summary = "二级单位Token总量(亿)")
     public List<ProvinceTokenStatsVO> getProvinceTokenStats(
-            @Parameter(description = "开始日期，格式：yyyy-MM-dd")
-            @RequestParam(required = false)  @DateTimeFormat(pattern = "yyyy-MM-dd") LocalDate startDate,
+            @Parameter(description = "开始日期，格式：yyyy-MM-dd", required = true)
+            @RequestParam @DateTimeFormat(pattern = "yyyy-MM-dd") LocalDate startDate,
 
-            @Parameter(description = "结束日期，格式：yyyy-MM-dd")
-            @RequestParam(required = false)  @DateTimeFormat(pattern = "yyyy-MM-dd") LocalDate endDate
+            @Parameter(description = "结束日期，格式：yyyy-MM-dd", required = true)
+            @RequestParam @DateTimeFormat(pattern = "yyyy-MM-dd") LocalDate endDate
     ) {
         return modelDailyTrendService.getProvinceTokenStats(startDate, endDate);
     }
@@ -70,11 +70,11 @@ public class ModelStatsController {
             @Parameter(description = "省份编码，不传则查全网")
             @RequestParam(required = false) String provinceCode,
 
-            @Parameter(description = "开始日期，格式：yyyy-MM-dd")
-            @RequestParam(required = false)  @DateTimeFormat(pattern = "yyyy-MM-dd") LocalDate startDate,
+            @Parameter(description = "开始日期，格式：yyyy-MM-dd", required = true)
+            @RequestParam @DateTimeFormat(pattern = "yyyy-MM-dd") LocalDate startDate,
 
-            @Parameter(description = "结束日期，格式：yyyy-MM-dd")
-            @RequestParam(required = false)  @DateTimeFormat(pattern = "yyyy-MM-dd") LocalDate endDate
+            @Parameter(description = "结束日期，格式：yyyy-MM-dd", required = true)
+            @RequestParam @DateTimeFormat(pattern = "yyyy-MM-dd") LocalDate endDate
     ) {
         return modelDailyTrendService.getModelCategoryTypeRatio(provinceCode, startDate, endDate);
     }
@@ -85,27 +85,13 @@ public class ModelStatsController {
             @Parameter(description = "省份编码，不传则查全网")
             @RequestParam(required = false) String provinceCode,
 
-            @Parameter(description = "开始日期，格式：yyyy-MM-dd")
-            @RequestParam(required = false)  @DateTimeFormat(pattern = "yyyy-MM-dd") LocalDate startDate,
+            @Parameter(description = "开始日期，格式：yyyy-MM-dd", required = true)
+            @RequestParam @DateTimeFormat(pattern = "yyyy-MM-dd") LocalDate startDate,
 
-            @Parameter(description = "结束日期，格式：yyyy-MM-dd")
-            @RequestParam(required = false)  @DateTimeFormat(pattern = "yyyy-MM-dd") LocalDate endDate
+            @Parameter(description = "结束日期，格式：yyyy-MM-dd", required = true)
+            @RequestParam @DateTimeFormat(pattern = "yyyy-MM-dd") LocalDate endDate
     ) {
         return modelDailyTrendService.getModelCallDetail(provinceCode, startDate, endDate);
     }
 
-    @GetMapping("/model-types")
-    @Operation(summary = "查询模型类型下拉列表")
-    public List<ModelTypeVO> getModelTypeList(
-            @Parameter(description = "省份编码，不传则查全网")
-            @RequestParam(required = false) String provinceCode,
-
-            @Parameter(description = "开始日期，格式：yyyy-MM-dd")
-            @RequestParam(required = false)  @DateTimeFormat(pattern = "yyyy-MM-dd") LocalDate startDate,
-
-            @Parameter(description = "结束日期，格式：yyyy-MM-dd")
-            @RequestParam(required = false)  @DateTimeFormat(pattern = "yyyy-MM-dd") LocalDate endDate
-    ) {
-        return modelDailyTrendService.getModelTypeList(provinceCode, startDate, endDate);
-    }
 }

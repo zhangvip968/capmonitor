@@ -16,10 +16,10 @@ public class ModelDetailStatsVO {
     private String modelCategory;
 
     @Schema(description = "模型并发数")
-    private Integer modelConcurrency;
+    private BigDecimal modelConcurrency;
 
-    @Schema(description = "调用次数(次)")
-    private Long totalInvocations;
+    @Schema(description = "调用次数(万次)")
+    private BigDecimal totalInvocations;
 
     @Schema(description = "Token总量(亿)")
     private BigDecimal totalTokens;

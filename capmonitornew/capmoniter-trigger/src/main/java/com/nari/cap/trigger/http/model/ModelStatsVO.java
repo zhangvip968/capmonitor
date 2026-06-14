@@ -20,7 +20,7 @@ public class ModelStatsVO {
     @Schema(description = "模型分类数量")
     private Integer modelCategoryCount;
 
-    @Schema(description = "调用总量(次)")
+    @Schema(description = "调用总量(万次)")
     private Long totalInvocationsActual;
 
     @Schema(description = "调用总量(万次)")

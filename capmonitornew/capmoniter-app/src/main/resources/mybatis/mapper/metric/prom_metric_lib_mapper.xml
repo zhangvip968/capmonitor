@@ -58,7 +58,9 @@
         SELECT <include refid="Base_Column_List"/>
         FROM prom_metric_lib
         WHERE status = 1
-          AND region = #{region}
+        <if test="region != null and region != null">
+            AND region = #{region}
+        </if>
           AND metric_name IN
         <foreach collection="metricNames" item="name" open="(" separator="," close=")">
             #{name}
