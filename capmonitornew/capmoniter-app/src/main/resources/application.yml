@@ -9,15 +9,19 @@ spring:
     nacos:
       # Nacos 配置中心
       config:
-        server-addr: 43.142.83.238:8848
-        namespace:
+        server-addr: 10.10.22.10:8848
+        namespace: cap_nanjing
+        username: nacos
+        password: MW_24-Ejx+GRCE
         group: DEFAULT_GROUP
         file-extension: yaml
         refresh-enabled: true
       # Nacos 服务发现
       discovery:
-        server-addr: 43.142.83.238:8848
-        namespace:
+        server-addr: 10.10.22.10:8848
+        namespace: cap_nanjing
+        username: nacos
+        password: MW_24-Ejx+GRCE
         group: DEFAULT_GROUP
         enabled: true
         register-enabled: true
