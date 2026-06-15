@@ -311,7 +311,14 @@ public class ComputingPowerCapacityServiceImpl implements ComputingPowerCapacity
             resultVO.setAllocatedComputingPower(normalizeMetricValue(allocatedPflops));
             resultVO.setUnallocatedComputingPower(normalizeMetricValue(unallocatedPflops));
             resultVO.setAllocatedComputingPowerRate(calculateRatio(allocatedPflops, capacityPflops));
-            resultVO.setUnallocatedComputingPowerRate(1 - resultVO.getUnallocatedComputingPowerRate());
+            Double allocatedRate = resultVO.getAllocatedComputingPowerRate();
+            BigDecimal allocated = allocatedRate == null ? BigDecimal.ZERO : BigDecimal.valueOf(allocatedRate);
+            // 计算：100 - 已分配，保留2位小数
+            BigDecimal unallocated = BigDecimal.valueOf(100)
+                    .subtract(allocated)
+                    .setScale(2, RoundingMode.HALF_UP);
+            // 赋值
+            resultVO.setUnallocatedComputingPowerRate(unallocated.doubleValue());
             resultVO.setServerNumber(toInteger(serverMap.get(chipModel)));
             resultVO.setCardNumber(toInteger(cardMap.get(chipModel)));
             poolMetricsResultList.add(resultVO);
