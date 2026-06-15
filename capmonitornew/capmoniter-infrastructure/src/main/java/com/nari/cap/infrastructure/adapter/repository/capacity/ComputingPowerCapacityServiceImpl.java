@@ -306,72 +306,67 @@ public class ComputingPowerCapacityServiceImpl implements ComputingPowerCapacity
             double unallocatedPflops = subtractValue(capacityPflops, allocatedPflops);
 
             ResourcePoolMetricsResultVO resultVO = new ResourcePoolMetricsResultVO();
-            resultVO.setModelType(chipModel);
-            resultVO.setModelName(chipModel);
-            resultVO.setCapacityPflops(normalizeMetricValue(capacityPflops));
-            resultVO.setAllocatedPflops(normalizeMetricValue(allocatedPflops));
-            resultVO.setUnallocatedPflops(normalizeMetricValue(unallocatedPflops));
-            resultVO.setUtilizationRate(calculateRatio(allocatedPflops, capacityPflops));
-            resultVO.setServerCount(toInteger(serverMap.get(chipModel)));
-            resultVO.setCardCount(toInteger(cardMap.get(chipModel)));
+            resultVO.setPoolName(chipModel);
+            resultVO.setComputingPowerCapacity(normalizeMetricValue(capacityPflops));
+            resultVO.setAllocatedComputingPower(normalizeMetricValue(allocatedPflops));
+            resultVO.setUnallocatedComputingPower(normalizeMetricValue(unallocatedPflops));
+            resultVO.setAllocatedComputingPowerRate(calculateRatio(allocatedPflops, capacityPflops));
+            resultVO.setUnallocatedComputingPowerRate(1 - resultVO.getUnallocatedComputingPowerRate());
+            resultVO.setServerNumber(toInteger(serverMap.get(chipModel)));
+            resultVO.setCardNumber(toInteger(cardMap.get(chipModel)));
             poolMetricsResultList.add(resultVO);
         }
         if (poolMetricsResultList.isEmpty()) {
             String result = "[\n" +
                     "  {\n" +
-                    "    \"modelType\": \"ASCEND_910B\",\n" +
-                    "    \"vendor\": \"HUAWEI\",\n" +
-                    "    \"modelName\": \"910B算力型号\",\n" +
-                    "    \"capacityPflops\": 624,\n" +
-                    "    \"allocatedPflops\": 438,\n" +
-                    "    \"unallocatedPflops\": 186,\n" +
-                    "    \"utilizationRate\": 0.702,\n" +
-                    "    \"serverCount\": 82,\n" +
-                    "    \"cardCount\": 656\n" +
+                    "    \"poolName\": \"910B算力型号\",\n" +
+                    "    \"computingPowerCapacity\": 624,\n" +
+                    "    \"allocatedComputingPower\": 438,\n" +
+                    "    \"unallocatedComputingPower\": 186,\n" +
+                    "    \"allocatedComputingPowerRate\": 70.2,\n" +
+                    "    \"unallocatedComputingPowerRate\": 29.8,\n" +
+                    "    \"serverNumber\": 82,\n" +
+                    "    \"cardNumber\": 656\n" +
                     "  },\n" +
                     "  {\n" +
-                    "    \"modelType\": \"ASCEND_910C\",\n" +
-                    "    \"vendor\": \"HUAWEI\",\n" +
-                    "    \"modelName\": \"910C算力型号\",\n" +
-                    "    \"capacityPflops\": 518,\n" +
-                    "    \"allocatedPflops\": 346,\n" +
-                    "    \"unallocatedPflops\": 172,\n" +
-                    "    \"utilizationRate\": 0.668,\n" +
-                    "    \"serverCount\": 74,\n" +
-                    "    \"cardCount\": 592\n" +
+                    "    \"poolName\": \"910C算力型号\",\n" +
+                    "    \"computingPowerCapacity\": 518,\n" +
+                    "    \"allocatedComputingPower\": 346,\n" +
+                    "    \"unallocatedComputingPower\": 172,\n" +
+                    "    \"allocatedComputingPowerRate\": 66.8,\n" +
+                    "    \"unallocatedComputingPowerRate\": 33.2,\n" +
+                    "    \"serverNumber\": 74,\n" +
+                    "    \"cardNumber\": 592\n" +
                     "  },\n" +
                     "  {\n" +
-                    "    \"modelType\": \"NVIDIA_P800\",\n" +
-                    "    \"vendor\": \"NVIDIA\",\n" +
-                    "    \"modelName\": \"P800算力型号\",\n" +
-                    "    \"capacityPflops\": 624,\n" +
-                    "    \"allocatedPflops\": 438,\n" +
-                    "    \"unallocatedPflops\": 186,\n" +
-                    "    \"utilizationRate\": 0.702,\n" +
-                    "    \"serverCount\": 624,\n" +
-                    "    \"cardCount\": 624\n" +
+                    "    \"poolName\": \"P800算力型号\",\n" +
+                    "    \"computingPowerCapacity\": 624,\n" +
+                    "    \"allocatedComputingPower\": 438,\n" +
+                    "    \"unallocatedComputingPower\": 186,\n" +
+                    "    \"allocatedComputingPowerRate\": 70.2,\n" +
+                    "    \"unallocatedComputingPowerRate\": 29.8,\n" +
+                    "    \"serverNumber\": 624,\n" +
+                    "    \"cardNumber\": 624\n" +
                     "  },\n" +
                     "  {\n" +
-                    "    \"modelType\": \"NVIDIA_GENERAL\",\n" +
-                    "    \"vendor\": \"NVIDIA\",\n" +
-                    "    \"modelName\": \"英伟达算力型号\",\n" +
-                    "    \"capacityPflops\": 518,\n" +
-                    "    \"allocatedPflops\": 346,\n" +
-                    "    \"unallocatedPflops\": 172,\n" +
-                    "    \"utilizationRate\": 0.668,\n" +
-                    "    \"serverCount\": 74,\n" +
-                    "    \"cardCount\": 592\n" +
+                    "    \"poolName\": \"英伟达算力型号\",\n" +
+                    "    \"computingPowerCapacity\": 518,\n" +
+                    "    \"allocatedComputingPower\": 346,\n" +
+                    "    \"unallocatedComputingPower\": 172,\n" +
+                    "    \"allocatedComputingPowerRate\": 66.8,\n" +
+                    "    \"unallocatedComputingPowerRate\": 33.2,\n" +
+                    "    \"serverNumber\": 74,\n" +
+                    "    \"cardNumber\": 592\n" +
                     "  },\n" +
                     "  {\n" +
-                    "    \"modelType\": \"PPU_ALIBABA\",\n" +
-                    "    \"vendor\": \"ALIBABA\",\n" +
-                    "    \"modelName\": \"PPU算力型号\",\n" +
-                    "    \"capacityPflops\": 624,\n" +
-                    "    \"allocatedPflops\": 438,\n" +
-                    "    \"unallocatedPflops\": 186,\n" +
-                    "    \"utilizationRate\": 0.702,\n" +
-                    "    \"serverCount\": 624,\n" +
-                    "    \"cardCount\": 624\n" +
+                    "    \"poolName\": \"PPU算力型号\",\n" +
+                    "    \"computingPowerCapacity\": 624,\n" +
+                    "    \"allocatedComputingPower\": 438,\n" +
+                    "    \"unallocatedComputingPower\": 186,\n" +
+                    "    \"allocatedComputingPowerRate\": 70.2,\n" +
+                    "    \"unallocatedComputingPowerRate\": 29.8,\n" +
+                    "    \"serverNumber\": 624,\n" +
+                    "    \"cardNumber\": 624\n" +
                     "  }\n" +
                     "]";
             poolMetricsResultList = JSONArray.parseArray(result, ResourcePoolMetricsResultVO.class);
@@ -379,120 +374,120 @@ public class ComputingPowerCapacityServiceImpl implements ComputingPowerCapacity
         return poolMetricsResultList;
     }
 
-    public List<ResourcePoolStatsResultVO> getResourcePoolStatsOverview(CapacityQueryVO capacityQueryVO) {
+    public List<ResourcePoolMetricsResultVO> getResourcePoolStatsOverview(CapacityQueryVO capacityQueryVO) {
         String result = "[\n" +
                 "      {\n" +
-                "        \"poolId\": \"ASCEND_910B_POOL_A\",\n" +
                 "        \"poolName\": \"910B池\",\n" +
                 "        \"modelType\": \"ASCEND_910B\",\n" +
-                "        \"capacityPflops\": 96,\n" +
-                "        \"allocatedPflops\": 72,\n" +
-                "        \"unallocatedPflops\": 24,\n" +
-                "        \"utilizationRate\": 0.750,\n" +
-                "        \"serverCount\": 12,\n" +
-                "        \"cardCount\": 96\n" +
+                "        \"computingPowerCapacity\": 96,\n" +
+                "        \"allocatedComputingPower\": 72,\n" +
+                "        \"unallocatedComputingPower\": 24,\n" +
+                "        \"allocatedComputingPowerRate\": 75,\n" +
+                "        \"unallocatedComputingPowerRate\": 25,\n" +
+                "        \"serverNumber\": 12,\n" +
+                "        \"cardNumber\": 96\n" +
                 "      },\n" +
                 "      {\n" +
-                "        \"poolId\": \"ASCEND_910C_POOL_A\",\n" +
                 "        \"poolName\": \"910C池\",\n" +
                 "        \"modelType\": \"ASCEND_910C\",\n" +
-                "        \"capacityPflops\": 86,\n" +
-                "        \"allocatedPflops\": 62,\n" +
-                "        \"unallocatedPflops\": 24,\n" +
-                "        \"utilizationRate\": 0.721,\n" +
-                "        \"serverCount\": 11,\n" +
-                "        \"cardCount\": 88\n" +
+                "        \"computingPowerCapacity\": 86,\n" +
+                "        \"allocatedComputingPower\": 62,\n" +
+                "        \"unallocatedComputingPower\": 24,\n" +
+                "        \"allocatedComputingPowerRate\": 72.1,\n" +
+                "        \"unallocatedComputingPowerRate\": 29.8,\n" +
+                "        \"serverNumber\": 11,\n" +
+                "        \"cardNumber\": 88\n" +
                 "      },\n" +
                 "      {\n" +
-                "        \"poolId\": \"NVIDIA_P800_POOL_A\",\n" +
                 "        \"poolName\": \"P800池A\",\n" +
                 "        \"modelType\": \"NVIDIA_P800\",\n" +
-                "        \"capacityPflops\": 72,\n" +
+                "        \"computingPowerCapacity\": 72,\n" +
                 "        \"allocatedPflops\": 50,\n" +
-                "        \"unallocatedPflops\": 22,\n" +
-                "        \"utilizationRate\": 0.694,\n" +
-                "        \"serverCount\": 10,\n" +
-                "        \"cardCount\": 80\n" +
+                "        \"unallocatedComputingPower\": 22,\n" +
+                "        \"allocatedComputingPowerRate\": 69.4,\n" +
+                "        \"unallocatedComputingPowerRate\": 30.6,\n" +
+                "        \"serverNumber\": 10,\n" +
+                "        \"cardNumber\": 80\n" +
                 "      },\n" +
                 "      {\n" +
-                "        \"poolId\": \"NVIDIA_GENERAL_POOL_A\",\n" +
                 "        \"poolName\": \"英伟达池A\",\n" +
                 "        \"modelType\": \"NVIDIA_GENERAL\",\n" +
-                "        \"capacityPflops\": 124,\n" +
-                "        \"allocatedPflops\": 95,\n" +
-                "        \"unallocatedPflops\": 29,\n" +
-                "        \"utilizationRate\": 0.766,\n" +
-                "        \"serverCount\": 18,\n" +
-                "        \"cardCount\": 144\n" +
+                "        \"computingPowerCapacity\": 124,\n" +
+                "        \"allocatedComputingPower\": 95,\n" +
+                "        \"unallocatedComputingPower\": 29,\n" +
+                "        \"allocatedComputingPowerRate\": 76.6,\n" +
+                "        \"unallocatedComputingPowerRate\": 23.4,\n" +
+                "        \"serverNumber\": 18,\n" +
+                "        \"cardNumber\": 144\n" +
                 "      },\n" +
                 "      {\n" +
-                "        \"poolId\": \"PPU_POOL_A\",\n" +
                 "        \"poolName\": \"PPU池A\",\n" +
                 "        \"modelType\": \"PPU_ALIBABA\",\n" +
-                "        \"capacityPflops\": 42,\n" +
-                "        \"allocatedPflops\": 25,\n" +
-                "        \"unallocatedPflops\": 17,\n" +
-                "        \"utilizationRate\": 0.595,\n" +
-                "        \"serverCount\": 11,\n" +
-                "        \"cardCount\": 88\n" +
+                "        \"computingPowerCapacity\": 42,\n" +
+                "        \"allocatedComputingPower\": 25,\n" +
+                "        \"unallocatedComputingPower\": 17,\n" +
+                "        \"allocatedComputingPowerRate\": 59.5,\n" +
+                "        \"unallocatedComputingPowerRate\": 40.5,\n" +
+                "        \"serverNumber\": 11,\n" +
+                "        \"cardNumber\": 88\n" +
                 "      },\n" +
                 "      {\n" +
-                "        \"poolId\": \"RESOURCE_POOL_A\",\n" +
                 "        \"poolName\": \"资源池A\",\n" +
                 "        \"modelType\": \"ASCEND_910B\",\n" +
-                "        \"capacityPflops\": 96,\n" +
-                "        \"allocatedPflops\": 72,\n" +
-                "        \"unallocatedPflops\": 24,\n" +
-                "        \"utilizationRate\": 0.750,\n" +
-                "        \"serverCount\": 12,\n" +
-                "        \"cardCount\": 96\n" +
+                "        \"computingPowerCapacity\": 96,\n" +
+                "        \"allocatedComputingPower\": 72,\n" +
+                "        \"unallocatedComputingPower\": 24,\n" +
+                "        \"allocatedComputingPowerRate\": 75,\n" +
+                "        \"unallocatedComputingPowerRate\": 25,\n" +
+                "        \"serverNumber\": 12,\n" +
+                "        \"cardNumber\": 96\n" +
                 "      },\n" +
                 "      {\n" +
-                "        \"poolId\": \"RESOURCE_POOL_B\",\n" +
                 "        \"poolName\": \"资源池B\",\n" +
                 "        \"modelType\": \"ASCEND_910C\",\n" +
-                "        \"capacityPflops\": 518,\n" +
-                "        \"allocatedPflops\": 346,\n" +
-                "        \"unallocatedPflops\": 172,\n" +
-                "        \"utilizationRate\": 0.668,\n" +
-                "        \"serverCount\": 74,\n" +
-                "        \"cardCount\": 592\n" +
+                "        \"computingPowerCapacity\": 518,\n" +
+                "        \"allocatedComputingPower\": 346,\n" +
+                "        \"unallocatedComputingPower\": 172,\n" +
+                "        \"allocatedComputingPowerRate\": 66.8,\n" +
+                "        \"unallocatedComputingPowerRate\": 33.2,\n" +
+                "        \"serverNumber\": 74,\n" +
+                "        \"cardNumber\": 592\n" +
                 "      },\n" +
                 "      {\n" +
-                "        \"poolId\": \"NVIDIA_P800_POOL_B\",\n" +
                 "        \"poolName\": \"P800池B\",\n" +
                 "        \"modelType\": \"NVIDIA_P800\",\n" +
-                "        \"capacityPflops\": 72,\n" +
-                "        \"allocatedPflops\": 50,\n" +
-                "        \"unallocatedPflops\": 22,\n" +
-                "        \"utilizationRate\": 0.694,\n" +
-                "        \"serverCount\": 10,\n" +
-                "        \"cardCount\": 80\n" +
+                "        \"computingPowerCapacity\": 72,\n" +
+                "        \"allocatedComputingPower\": 50,\n" +
+                "        \"unallocatedComputingPower\": 22,\n" +
+                "        \"allocatedComputingPowerRate\": 69.4,\n" +
+                "        \"unallocatedComputingPowerRate\": 30.6,\n" +
+                "        \"serverNumber\": 10,\n" +
+                "        \"cardNumber\": 80\n" +
                 "      },\n" +
                 "      {\n" +
-                "        \"poolId\": \"NVIDIA_GENERAL_POOL_B\",\n" +
                 "        \"poolName\": \"英伟达池B\",\n" +
                 "        \"modelType\": \"NVIDIA_GENERAL\",\n" +
-                "        \"capacityPflops\": 124,\n" +
-                "        \"allocatedPflops\": 95,\n" +
-                "        \"unallocatedPflops\": 29,\n" +
-                "        \"utilizationRate\": 0.766,\n" +
-                "        \"serverCount\": 18,\n" +
-                "        \"cardCount\": 144\n" +
+                "        \"computingPowerCapacity\": 124,\n" +
+                "        \"allocatedComputingPower\": 95,\n" +
+                "        \"unallocatedComputingPower\": 29,\n" +
+                "        \"allocatedComputingPowerRate\": 76.6,\n" +
+                "        \"unallocatedComputingPowerRate\": 23.4,\n" +
+                "        \"serverNumber\": 18,\n" +
+                "        \"cardNumber\": 144\n" +
                 "      },\n" +
                 "      {\n" +
-                "        \"poolId\": \"PPU_POOL_B\",\n" +
                 "        \"poolName\": \"PPU池B\",\n" +
                 "        \"modelType\": \"PPU_ALIBABA\",\n" +
-                "        \"capacityPflops\": 42,\n" +
-                "        \"allocatedPflops\": 25,\n" +
-                "        \"unallocatedPflops\": 17,\n" +
-                "        \"utilizationRate\": 0.595,\n" +
-                "        \"serverCount\": 11,\n" +
-                "        \"cardCount\": 88\n" +
+                "        \"computingPowerCapacity\": 42,\n" +
+                "        \"allocatedComputingPower\": 25,\n" +
+                "        \"unallocatedComputingPower\": 17,\n" +
+                "        \"allocatedComputingPowerRate\": 59.5,\n" +
+                "        \"unallocatedComputingPowerRate\": 40.5,\n" +
+                "        \"serverNumber\": 11,\n" +
+                "        \"cardNumber\": 88\n" +
                 "      }\n" +
                 "    ]";
-        List<ResourcePoolStatsResultVO> resourcePoolStatsResultVOList = JSONArray.parseArray(result, ResourcePoolStatsResultVO.class);
+        List<ResourcePoolMetricsResultVO> resourcePoolStatsResultVOList = JSONArray.parseArray(result, ResourcePoolMetricsResultVO.class);
         return resourcePoolStatsResultVOList;
     }
 

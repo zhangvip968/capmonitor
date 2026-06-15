@@ -18,5 +18,5 @@ public interface ComputingPowerCapacityService {
 
     List<ResourcePoolMetricsResultVO> getComputingResourcePoolMetrics(CapacityQueryVO capacityQueryVO);
 
-    List<ResourcePoolStatsResultVO> getResourcePoolStatsOverview(CapacityQueryVO capacityQueryVO);
+    List<ResourcePoolMetricsResultVO> getResourcePoolStatsOverview(CapacityQueryVO capacityQueryVO);
 }
