@@ -9,6 +9,7 @@ spring:
     nacos:
       # Nacos 配置中心
       config:
+        enabled: true
         server-addr: 10.10.22.10:8848
         namespace: cap_nanjing
         username: nacos

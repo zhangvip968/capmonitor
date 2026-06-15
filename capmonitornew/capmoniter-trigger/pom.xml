@@ -69,6 +69,11 @@
             <groupId>org.springframework.session</groupId>
             <artifactId>spring-session-data-redis</artifactId>
         </dependency>
+        <!-- ndp-security JDBC Session 配置依赖（含 PostgreSqlJdbcIndexedSessionRepositoryCustomizer） -->
+        <dependency>
+            <groupId>org.springframework.session</groupId>
+            <artifactId>spring-session-jdbc</artifactId>
+        </dependency>
         <!-- Spring Cache支持 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
