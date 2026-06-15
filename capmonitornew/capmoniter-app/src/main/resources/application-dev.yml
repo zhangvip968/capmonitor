@@ -1,118 +1,12 @@
 server:
   port: 8091
 
-# 线程池配置
-thread:
-  pool:
-    executor:
-      config:
-        core-pool-size: 20
-        max-pool-size: 50
-        keep-alive-time: 5000
-        block-queue-size: 5000
-        policy: CallerRunsPolicy
-
-# 数据库配置；本地开发使用下方配置，连内网后可改回 Nacos
 spring:
   cloud:
     nacos:
-      # 本地无法访问 10.10.22.10 时关闭，避免注册失败导致应用退出
       discovery:
         enabled: false
         register-enabled: false
-      config:
-        enabled: false
-  datasource:
-    username: maas
-    password: mgrTest@13579
-    url: jdbc:postgresql://10.10.22.20:5432/maas?currentSchema=cap&timezone=Asia/Shanghai&sslmode=disable&client_encoding=UTF8&reWriteBatchedInserts=true
-    driver-class-name: org.postgresql.Driver
-  redis:
-    host: 10.10.22.20
-    port: 6479
-    password: MW_24-Ejx+GRCE
-    database: 0
-    timeout: 3000ms
-    lettuce:
-      pool:
-        max-active: 8
-        max-wait: -1ms
-        max-idle: 8
-        min-idle: 0
-  hikari:
-    pool-name: Capmoniter_HikariCP
-    minimum-idle: 15
-    idle-timeout: 180000
-    maximum-pool-size: 25
-    auto-commit: true
-    max-lifetime: 1800000
-    connection-timeout: 30000
-    connection-test-query: SELECT 1
-  type: com.zaxxer.hikari.HikariDataSource
-  session:
-    store-type: redis
-    redis:
-      namespace: cap
-  main:
-    allow-bean-definition-overriding: true
-
-nari:
-  ndp:
-    web:
-      security:
-        host: http://127.0.0.1
-        cors:
-          allowed-origins:
-            - http://127.0.0.1
-            - http://localhost
-            - http://192.168.0.101:18686
-          allowed-methods:
-            - GET
-            - POST
-            - PUT
-            - DELETE
-            - OPTIONS
-          allowed-headers:
-            - "*"
-          allow-credentials: true
-          max-age: 3600
-        gird-run-mode: grid_performance
-
-logging:
-  level:
-    root: info
-  config: classpath:logback-spring.xml
-
-mybatis-plus:
-  mapper-locations: classpath*:mapper/**/*.xml,classpath*:/mapper/**/*.xml,classpath*:/mybatis/mapper/*.xml,classpath*:/mybatis/mapper/**/*.xml
-  configuration:
-    database-id: PostgreSQL
-
-prometheus:
-  base-url: http://10.10.22.20:30457
-
-xxl:
-  job:
-    admin:
-      addresses: http://127.0.0.1:8080/xxl-job-admin
-    executor:
-      appname: prometheus-vmagent-job
-      ip:
-      port: 9998
-      logpath: ./logs/xxl-job
-      logretentiondays: 7
-    accessToken: default_token
-
-victoria-metrics:
-  base-url: http://192.168.0.101:58427
-  import-path: /insert/0/prometheus/api/v1/import
-  username: foo
-  password: MW_24-Ejx+GRCE
-
-vmagent:
-  push:
-    url: http://192.168.0.101:58427/insert/0/prometheus/api/v1/import
-
-capmonitor:
-  env: true
-  testData: true
+  config:
+    import:
+      - nacos:capmoniter-app-dev.yaml
