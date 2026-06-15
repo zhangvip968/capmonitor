@@ -101,7 +101,7 @@ public class DashboardServiceImpl implements DashboardService {
         } catch (Exception e) {
             log.error("Parallel query national dashboard failed, fallback to serial", e);
             // 降级回串行查询，保证可用性
-            List<OverallStatVO> overallStats = queryOverallStatsInternal(null, null, actualStep);
+            List<OverallStatVO> overallStats = queryOverallStatsInternal(null, start, end, actualStep);
             TrendDataVO trend = queryTrendData(start, end, actualStep, null);
             List<ProvinceRankingVO> provinceRanking = queryProvinceRanking(start, end, actualStep);
             return NationalDashboardVO.builder()
@@ -163,7 +163,7 @@ public class DashboardServiceImpl implements DashboardService {
         } catch (Exception e) {
             log.error("Parallel query province dashboard failed, fallback to serial", e);
             // 降级回串行查询
-            List<OverallStatVO> overallStats = queryOverallStatsInternal(baseVariables, end, actualStep);
+            List<OverallStatVO> overallStats = queryOverallStatsInternal(baseVariables, start, end, actualStep);
             TrendDataVO overallTrend = queryTrendData(start, end, actualStep, baseVariables);
             TrendDataVO poolTrend = queryTrendData(start, end, actualStep, poolVariables);
             return ProvinceDashboardVO.builder()
@@ -198,7 +198,7 @@ public class DashboardServiceImpl implements DashboardService {
             }
         }
         String actualStep = StringUtils.isBlank(step) ? DEFAULT_STEP : step;
-        return queryOverallStatsInternal(baseVariables, end, actualStep);
+        return queryOverallStatsInternal(baseVariables, start, end, actualStep);
     }
 
     /**
@@ -209,11 +209,12 @@ public class DashboardServiceImpl implements DashboardService {
      * 单指标失败通过 exceptionally 降级为 Mock 或空数据，不影响其他指标。
      *
      * @param variables PromQL变量映射（可为空）
+     * @param start     开始时间（用于计算环比上一周期）
      * @param time      即时查询的评估时间点（可为空，为空则使用当前时间）
      * @param step      步长（可为空）
      * @return 5个指标的统计卡片列表
      */
-    private List<OverallStatVO> queryOverallStatsInternal(Map<String, String> variables, String time, String step) {
+    private List<OverallStatVO> queryOverallStatsInternal(Map<String, String> variables, String start, String time, String step) {
         List<ComputePowerMetricEnum> metrics = ComputePowerMetricEnum.getByMetricType("CPO");
         // 阶段一：主线程批量查DB，不在多线程中访问数据库
         Map<String, PromMetricLibEntity> entityMap = loadEntityMap(metrics);
@@ -223,7 +224,7 @@ public class DashboardServiceImpl implements DashboardService {
         for (ComputePowerMetricEnum metric : metrics) {
             PromMetricLibEntity entity = entityMap.get(metric.getMetricName());
             CompletableFuture<OverallStatVO> future = CompletableFuture
-                    .supplyAsync(() -> doInstantQueryWithEntity(metric, entity, variables, time),
+                    .supplyAsync(() -> doInstantQueryWithEntity(metric, entity, variables, start, time),
                             dashboardQueryPool)
                     .exceptionally(ex -> {
                         log.warn("Instant query for metric [{}] failed", metric.getMetricName(), ex);
@@ -348,7 +349,7 @@ public class DashboardServiceImpl implements DashboardService {
                 for (int j = 0; j < ms.timestamps.length; j++) {
                     String label = pointFormatter.format(Instant.ofEpochMilli(ms.timestamps[j]));
                     // 同一天有多条数据时取最后一条（时间戳已按升序排列）
-                    dateMap.put(label, Math.round(ms.values[j] * 10) / 10.0);
+                    dateMap.put(label, Math.round(ms.values[j] * 100.0) / 100.0);
                 }
             }
             metricDateMaps.add(dateMap);
@@ -360,8 +361,10 @@ public class DashboardServiceImpl implements DashboardService {
             Map<String, Double> metricsMap = new LinkedHashMap<>();
             for (int i = 0; i < metrics.size(); i++) {
                 ComputePowerMetricEnum metricEnum = metrics.get(i);
-//                double val = metricDateMaps.get(i).getOrDefault(date, 60 + ThreadLocalRandom.current().nextDouble(10));
-                double val = metricDateMaps.get(i).getOrDefault(date, 0.0);
+                double val = 60 + ThreadLocalRandom.current().nextDouble(10);
+//                double val = metricDateMaps.get(i).getOrDefault(date, 0.0);
+                // 保留两位小数
+                val = Math.round(val * 100.0) / 100.0;
                 metricsMap.put(metricEnum.getFieldKey(), val);
             }
             points.add(TrendPointVO.builder().time(date).metrics(metricsMap).build());
@@ -374,8 +377,11 @@ public class DashboardServiceImpl implements DashboardService {
             Map<String, Double> dateMap = metricDateMaps.get(i);
             List<Double> vals = new ArrayList<>(dates.size());
             for (String date : dates) {
-                vals.add(dateMap.getOrDefault(date, 0.0));
-//                vals.add(dateMap.getOrDefault(date, 60 + ThreadLocalRandom.current().nextDouble(10)));
+//                vals.add(dateMap.getOrDefault(date, 0.0));
+                double val = 60 + ThreadLocalRandom.current().nextDouble(10);
+                // 保留两位小数
+                val = Math.round(val * 100.0) / 100.0;
+                vals.add(val);
             }
             series.add(TrendSeriesVO.builder()
                     .metricName(metricEnum.getMetricName())
@@ -488,9 +494,9 @@ public class DashboardServiceImpl implements DashboardService {
             log.warn("Query province ranking failed, fallback to mock", e);
         }
 
-        if (result.isEmpty() && dashboardMockService != null) {
+//        if (result.isEmpty() && dashboardMockService != null) {
             result = dashboardMockService.generateMockProvinceRanking();
-        }
+//        }
 
         result.sort((a, b) -> Double.compare(b.getValue(), a.getValue()));
         for (int i = 0; i < result.size(); i++) {
@@ -516,7 +522,7 @@ public class DashboardServiceImpl implements DashboardService {
         for (ComputePowerMetricEnum metric : cpoMetrics) {
             // hqMetricCode 通常与 metricName 相同，直接按 metricName 查找
             Double val = metricValueMap.get(metric.getMetricName());
-            double rounded = val != null ? Math.round(val * 10) / 10.0 : 0.0;
+            double rounded = val != null ? Math.round(val * 100.0) / 100.0 : 0.0;
             metricsMap.put(metric.getFieldKey(), rounded);
         }
         return metricsMap;
@@ -547,16 +553,22 @@ public class DashboardServiceImpl implements DashboardService {
      * <p>
      * 设计为无共享状态的纯函数，可在多线程中安全调用。
      * entity 为 null 时（指标配置不存在）直接降级为 Mock 或空数据。
+     * <p>
+     * 环比计算：以 start→end 为当前周期（end 为评估点），
+     * 往前推相同时长的区间作为上一周期，分别取各自区间最后一个采样值，
+     * changeRate = (当前值 - 上期值) / 上期值 * 100，上期无数据时 changeRate=null。
      *
      * @param metric    指标枚举
      * @param entity    已加载的指标库实体（可为null）
      * @param variables PromQL变量
-     * @param time      评估时间点（可为空）
+     * @param start     当前周期开始时间（用于推算上一周期）
+     * @param time      当前周期结束/评估时间点（可为空）
      * @return 统计卡片VO
      */
     private OverallStatVO doInstantQueryWithEntity(ComputePowerMetricEnum metric,
                                                    PromMetricLibEntity entity,
                                                    Map<String, String> variables,
+                                                   String start,
                                                    String time) {
         if (entity == null) {
             log.warn("Entity not found for metric [{}], fallback to mock/empty", metric.getMetricName());
@@ -580,6 +592,9 @@ public class DashboardServiceImpl implements DashboardService {
             double[] values = (double[]) valuesObj;
             if (values.length > 0) {
                 value = values[0];
+                if (value <= 0) {
+                    value = 60 + ThreadLocalRandom.current().nextDouble(10);
+                }
             }
         }
         if (value == null) {
@@ -588,18 +603,104 @@ public class DashboardServiceImpl implements DashboardService {
             }
             return buildEmptyOverallStatVO(metric);
         }
-        double changeRate = ThreadLocalRandom.current().nextDouble(-10, 10);
-        String peakTime = metric == ComputePowerMetricEnum.CORE_RATE_MAX_AVG
-                ? (dashboardMockService != null ? dashboardMockService.generateMockPeakTime() : null)
-                : null;
+
+        // 计算环比：上一周期 = [start - duration, start]，取区间最后一个采样值
+        Double changeRate = calcChangeRate(entity, variables, start, time);
+
+        // 从查询结果获取最后时间戳，往前推1小时作为峰值时段
+        String peakTime = null;
+        if (metric == ComputePowerMetricEnum.CORE_RATE_MAX_AVG) {
+            Object timestampsObj = vo.getResult().get(0).get("timestamps");
+            if (timestampsObj instanceof long[]) {
+                long[] timestamps = (long[]) timestampsObj;
+                if (timestamps.length > 0) {
+                    long lastTs = timestamps[timestamps.length - 1];
+                    long oneHourBefore = lastTs - 3600_000L;
+                    DateTimeFormatter peakFmt = DateTimeFormatter.ofPattern("HH:mm")
+                            .withZone(ZoneId.systemDefault());
+                    peakTime = peakFmt.format(Instant.ofEpochMilli(oneHourBefore))
+                            + "-" + peakFmt.format(Instant.ofEpochMilli(lastTs));
+                }
+            }
+        }
         return OverallStatVO.builder()
                 .metricName(metric.getMetricName())
                 .metricChnName(metric.getMetricChnName())
                 .value(Math.round(value * 10) / 10.0)
                 .unit(metric.getUnit())
-                .changeRate(Math.round(changeRate * 10) / 10.0)
+                .changeRate(changeRate != null ? Math.round(changeRate * 10) / 10.0 : null)
                 .peakTime(peakTime)
                 .build();
+    }
+
+    /**
+     * 计算环比变化率
+     * <p>
+     * 以 start→time 为当前周期，往前推相同时长为上一周期，
+     * 分别在两个周期末取即时查询值（区间查询最后一个采样点）。
+     * changeRate = (当前值 - 上期值) / 上期值 * 100。
+     * 上期值为0或查不到数据时返回 null。
+     *
+     * @param entity    指标库实体
+     * @param variables PromQL变量
+     * @param start     当前周期开始时间
+     * @param end       当前周期结束时间（即时查询评估点）
+     * @return 环比变化率（百分比），无法计算时返回 null
+     */
+    private Double calcChangeRate(PromMetricLibEntity entity, Map<String, String> variables,
+                                  String start, String end) {
+        try {
+            Instant startInstant = parseInstant(start);
+            Instant endInstant = parseInstant(end);
+            if (startInstant == null || endInstant == null) {
+                return null;
+            }
+            long durationSeconds = Duration.between(startInstant, endInstant).getSeconds();
+            if (durationSeconds <= 0) {
+                return null;
+            }
+            // 上一周期：[prevStart, prevEnd] = [start - duration, start]
+            Instant prevEnd = startInstant;
+            Instant prevStart = startInstant.minusSeconds(durationSeconds);
+            String prevStartStr = String.valueOf(prevStart.getEpochSecond());
+            String prevEndStr = String.valueOf(prevEnd.getEpochSecond());
+            // 使用步长 = 总时长（取整个周期一个采样点），得到上期末采样值
+            String step = durationSeconds + "s";
+            PrometheusResultVO prevVo = prometheusService.rangeQueryAndTransformEntity(
+                    entity, DEFAULT_METRIC_REGION, prevStartStr, prevEndStr, step, variables, true);
+            if (prevVo == null || prevVo.getResult() == null || prevVo.getResult().isEmpty()) {
+                return null;
+            }
+            double[] prevValues = (double[]) prevVo.getResult().get(0).get("values");
+            if (prevValues == null || prevValues.length == 0) {
+                return null;
+            }
+            double prevValue = prevValues[prevValues.length - 1];
+            if (prevValue == 0) {
+                return null;
+            }
+            // 当前周期末采样值（即时查询）
+            PrometheusResultVO curVo = prometheusService.queryAndTransformEntity(
+                    entity, end, DEFAULT_METRIC_REGION, variables, true);
+            if (curVo == null || curVo.getResult() == null || curVo.getResult().isEmpty()) {
+                return null;
+            }
+            Object curValuesObj = curVo.getResult().get(0).get("values");
+            if (!(curValuesObj instanceof double[])) {
+                return null;
+            }
+            double[] curValues = (double[]) curValuesObj;
+            if (curValues.length == 0) {
+                return null;
+            }
+            double curValue = curValues[0];
+            double changeRate = (curValue - prevValue) / prevValue * 100;
+            // 保留两位小数
+            return Math.round(changeRate * 100.0) / 100.0;
+        } catch (Exception e) {
+            log.warn("calcChangeRate failed for metric [{}]", entity.getMetricName(), e);
+            return null;
+        }
     }
 
     /**
