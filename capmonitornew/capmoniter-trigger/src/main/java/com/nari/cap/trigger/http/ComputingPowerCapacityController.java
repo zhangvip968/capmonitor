@@ -58,7 +58,7 @@ public class ComputingPowerCapacityController {
 
 
     @PostMapping("/getResourcePoolStatsOverview")
-    public Response<List<ResourcePoolStatsResultVO>> getResourcePoolStatsOverview(CapacityQueryVO capacityQueryVO) {
+    public Response<List<ResourcePoolMetricsResultVO>> getResourcePoolStatsOverview(CapacityQueryVO capacityQueryVO) {
         return Response.success(computingPowerCapacityService.getResourcePoolStatsOverview(capacityQueryVO));
     }
 

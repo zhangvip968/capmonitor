@@ -5,47 +5,42 @@ import lombok.Data;
 @Data
 public class ResourcePoolMetricsResultVO {
     /**
-     * 机型类型（如：ASCEND_910B）
+     * 资源池名称
      */
-    private String modelType;
+    private String poolName;
 
     /**
-     * 厂商（如：HUAWEI / NVIDIA / ALIBABA / BAIDU）
+     * 算力容量
      */
-    private String vendor;
+    private Double computingPowerCapacity;
 
     /**
-     * 显示名称（如：910B算力型号）
+     * 已分配算力
      */
-    private String modelName;
+    private Double allocatedComputingPower;
 
     /**
-     * 算力容量（单位：PFLOPS）
+     * 已分配算力占比（百分比，如100表示100%）
      */
-    private Double capacityPflops;
+    private Double allocatedComputingPowerRate;
 
     /**
-     * 已分配算力（单位：PFLOPS）
+     * 未分配算力
      */
-    private Double allocatedPflops;
+    private Double unallocatedComputingPower;
 
     /**
-     * 未分配算力（单位：PFLOPS）
+     * 未分配算力占比（百分比，如100表示100%）
      */
-    private Double unallocatedPflops;
-
-    /**
-     * 算力利用率（0-1，如0.702表示70.2%）
-     */
-    private Double utilizationRate;
+    private Double unallocatedComputingPowerRate;
 
     /**
      * 服务器台数
      */
-    private Integer serverCount;
+    private Integer serverNumber;
 
     /**
      * 加速卡张数
      */
-    private Integer cardCount;
+    private Integer cardNumber;
 }
