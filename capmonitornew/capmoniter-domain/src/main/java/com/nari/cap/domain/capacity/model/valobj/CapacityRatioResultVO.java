@@ -5,7 +5,9 @@ import lombok.Data;
 @Data
 public class CapacityRatioResultVO {
     private String brandName;
-    private String capacityValue;
-    private String capacityRate;
+    private String computingPowerUtilization;
+    private String brandRate;
+    private String allocatedComputingPower;
+    private String unallocatedComputingPower;
 
 }

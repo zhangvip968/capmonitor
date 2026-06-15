@@ -4,6 +4,8 @@ package com.nari.cap.trigger.http;
 import com.nari.cap.domain.capacity.model.valobj.CapacityQueryVO;
 import com.nari.cap.domain.capacity.model.valobj.CapacityRatioResultVO;
 import com.nari.cap.domain.capacity.model.valobj.CapacityResultVO;
+import com.nari.cap.domain.capacity.model.valobj.ResourcePoolMetricsResultVO;
+import com.nari.cap.domain.capacity.model.valobj.ResourcePoolStatsResultVO;
 import com.nari.cap.domain.capacity.service.ComputingPowerCapacityService;
 import com.nari.cap.types.common.Response;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -48,6 +50,16 @@ public class ComputingPowerCapacityController {
         return Response.success(computingPowerCapacityService.queryAllProvinceCapacity(capacityQueryVO));
     }
 
+    @PostMapping("/getComputingResourcePoolMetrics")
+    public Response<List<ResourcePoolMetricsResultVO>> getComputingResourcePoolMetrics(@RequestBody CapacityQueryVO capacityQueryVO) {
+        return Response.success(computingPowerCapacityService.getComputingResourcePoolMetrics(capacityQueryVO));
+    }
 
+
+
+    @PostMapping("/getResourcePoolStatsOverview")
+    public Response<List<ResourcePoolStatsResultVO>> getResourcePoolStatsOverview(CapacityQueryVO capacityQueryVO) {
+        return Response.success(computingPowerCapacityService.getResourcePoolStatsOverview(capacityQueryVO));
+    }
 
 }

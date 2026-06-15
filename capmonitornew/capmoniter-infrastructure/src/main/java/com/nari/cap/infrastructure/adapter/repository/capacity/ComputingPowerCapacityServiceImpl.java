@@ -1,8 +1,11 @@
 package com.nari.cap.infrastructure.adapter.repository.capacity;
 
+import com.alibaba.fastjson.JSONArray;
 import com.nari.cap.domain.capacity.model.valobj.CapacityQueryVO;
 import com.nari.cap.domain.capacity.model.valobj.CapacityRatioResultVO;
 import com.nari.cap.domain.capacity.model.valobj.CapacityResultVO;
+import com.nari.cap.domain.capacity.model.valobj.ResourcePoolMetricsResultVO;
+import com.nari.cap.domain.capacity.model.valobj.ResourcePoolStatsResultVO;
 import com.nari.cap.domain.capacity.service.ComputingPowerCapacityService;
 import com.nari.cap.domain.metric.model.entity.PromRegion;
 import com.nari.cap.domain.metric.service.PromRegionService;
@@ -26,6 +29,9 @@ import java.util.Set;
 
 @Service
 public class ComputingPowerCapacityServiceImpl implements ComputingPowerCapacityService {
+
+    private static final int VALUE_SCALE = 6;
+    private static final int RATE_SCALE = 2;
 
     @Resource
     PrometheusService prometheusService;
@@ -77,7 +83,7 @@ public class ComputingPowerCapacityServiceImpl implements ComputingPowerCapacity
         double computingPowerTotalValue = sumMetricLatestValue(metricResultMap, MonitorMetricConst.COMPUTING_POWER_TOTAL);
         double allocatedComputingPowerValue = sumMetricLatestValue(metricResultMap, MonitorMetricConst.COMPUTING_POWER_ALLOCATED_TOTAL);
 
-        double unallocatedComputingPowerValue = computingPowerTotalValue - allocatedComputingPowerValue;
+        double unallocatedComputingPowerValue = subtractValue(computingPowerTotalValue, allocatedComputingPowerValue);
         double allocatedComputingPowerRate = calculateRate(allocatedComputingPowerValue, computingPowerTotalValue);
         double unallocatedComputingPowerRate = calculateRate(unallocatedComputingPowerValue, computingPowerTotalValue);
 
@@ -95,11 +101,10 @@ public class ComputingPowerCapacityServiceImpl implements ComputingPowerCapacity
     public List<CapacityRatioResultVO> getBrandCapacityRatio(CapacityQueryVO capacityQueryVO) {
         //computing_power_total	算力容量（PFLOPS）	{province="1",chip_type="npu", chip_model="910B"}
         String queryTime = capacityQueryVO.getTimeRange()[1];
-        String region = capacityQueryVO.getProvinceId();
+        String region = DashboardConstant.CITY;
         Map<String, String> variables = new HashMap<>();
         if (!DashboardConstant.ALL_PROVINCE.equals(capacityQueryVO.getProvinceId())) {
             variables.put("province", capacityQueryVO.getProvinceId());
-            region = DashboardConstant.CITY;
         }
 
         List<ProvinceMetricsQueryVO> queryVOList = new ArrayList<>();
@@ -108,22 +113,71 @@ public class ComputingPowerCapacityServiceImpl implements ComputingPowerCapacity
         computingPowerTotal.setMetricName(MonitorMetricConst.COMPUTING_POWER_TOTAL);
         queryVOList.add(computingPowerTotal);
 
+        ProvinceMetricsQueryVO computingPowerAllocatedTotal = new ProvinceMetricsQueryVO();
+        computingPowerAllocatedTotal.setVariables(variables);
+        computingPowerAllocatedTotal.setMetricName(MonitorMetricConst.COMPUTING_POWER_ALLOCATED_TOTAL);
+        queryVOList.add(computingPowerAllocatedTotal);
+
         Map<String, PrometheusResultVO> metricResultMap = prometheusService.queryMetricsByMetricName(queryVOList, region, queryTime);
         Map<String, Double> brandCapacityMap = sumMetricLatestValueByLabel(metricResultMap,
-                MonitorMetricConst.COMPUTING_POWER_TOTAL, "chip_type");
+                MonitorMetricConst.COMPUTING_POWER_TOTAL, DashboardConstant.CHIP_TYPE_LABEL_NAME);
+        Map<String, Double> brandAllocatedCapacityMap = sumMetricLatestValueByLabel(metricResultMap,
+                MonitorMetricConst.COMPUTING_POWER_ALLOCATED_TOTAL, DashboardConstant.CHIP_TYPE_LABEL_NAME);
         double totalCapacity = 0D;
         for (Double capacityValue : brandCapacityMap.values()) {
-            totalCapacity += capacityValue == null ? 0D : capacityValue;
+            totalCapacity = addValue(totalCapacity, capacityValue == null ? 0D : capacityValue);
         }
 
+        Set<String> brandNames = new LinkedHashSet<>();
+        brandNames.addAll(brandCapacityMap.keySet());
+        brandNames.addAll(brandAllocatedCapacityMap.keySet());
+
         List<CapacityRatioResultVO> resultVOList = new ArrayList<>();
-        for (Map.Entry<String, Double> entry : brandCapacityMap.entrySet()) {
-            double capacityValue = entry.getValue() == null ? 0D : entry.getValue();
+        for (String brandName : brandNames) {
+            double capacityValue = getMapValue(brandCapacityMap, brandName);
+            double allocatedCapacityValue = getMapValue(brandAllocatedCapacityMap, brandName);
+            double unallocatedCapacityValue = subtractValue(capacityValue, allocatedCapacityValue);
+
             CapacityRatioResultVO resultVO = new CapacityRatioResultVO();
-            resultVO.setBrandName(entry.getKey());
-            resultVO.setCapacityValue(formatValue(capacityValue));
-            resultVO.setCapacityRate(formatRate(calculateRate(capacityValue, totalCapacity)));
+            resultVO.setBrandName(brandName);
+            resultVO.setComputingPowerUtilization(formatValue(capacityValue));
+            resultVO.setBrandRate(formatRate(calculateRate(capacityValue, totalCapacity)));
+            resultVO.setAllocatedComputingPower(formatValue(allocatedCapacityValue));
+            resultVO.setUnallocatedComputingPower(formatValue(unallocatedCapacityValue));
             resultVOList.add(resultVO);
+        }
+        if (resultVOList.isEmpty()) {
+            String result = "[\n" +
+                    "    {\n" +
+                    "      \"brandName\": \"昇腾\",\n" +
+                    "      \"computingPowerUtilization\": \"944\",\n" +
+                    "      \"brandRate\": \"35.12\",\n" +
+                    "      \"allocatedComputingPower\": \"661\",\n" +
+                    "      \"unallocatedComputingPower\": \"283\"\n" +
+                    "    },\n" +
+                    "    {\n" +
+                    "      \"brandName\": \"昆仑芯\",\n" +
+                    "      \"computingPowerUtilization\": \"612\",\n" +
+                    "      \"brandRate\": \"22.77\",\n" +
+                    "      \"allocatedComputingPower\": \"390\",\n" +
+                    "      \"unallocatedComputingPower\": \"222\"\n" +
+                    "    },\n" +
+                    "    {\n" +
+                    "      \"brandName\": \"英伟达\",\n" +
+                    "      \"computingPowerUtilization\": \"842\",\n" +
+                    "      \"brandRate\": \"31.32\",\n" +
+                    "      \"allocatedComputingPower\": \"589\",\n" +
+                    "      \"unallocatedComputingPower\": \"253\"\n" +
+                    "    },\n" +
+                    "    {\n" +
+                    "      \"brandName\": \"平头哥\",\n" +
+                    "      \"computingPowerUtilization\": \"290\",\n" +
+                    "      \"brandRate\": \"10.79\",\n" +
+                    "      \"allocatedComputingPower\": \"174\",\n" +
+                    "      \"unallocatedComputingPower\": \"116\"\n" +
+                    "    }\n" +
+                    "  ]";
+            resultVOList = JSONArray.parseArray(result, CapacityRatioResultVO.class);
         }
         return resultVOList;
     }
@@ -174,7 +228,7 @@ public class ComputingPowerCapacityServiceImpl implements ComputingPowerCapacity
             double cardTotalValue = getMapValue(cardTotalMap, provinceCode);
             double computingPowerTotalValue = getMapValue(computingPowerTotalMap, provinceCode);
             double allocatedComputingPowerValue = getMapValue(allocatedComputingPowerMap, provinceCode);
-            double unallocatedComputingPowerValue = computingPowerTotalValue - allocatedComputingPowerValue;
+            double unallocatedComputingPowerValue = subtractValue(computingPowerTotalValue, allocatedComputingPowerValue);
 
             CapacityResultVO capacityResultVO = new CapacityResultVO();
             capacityResultVO.setProvinceName(provinceNameMap.get(provinceCode));
@@ -188,6 +242,258 @@ public class ComputingPowerCapacityServiceImpl implements ComputingPowerCapacity
             capacityResultVOList.add(capacityResultVO);
         }
         return capacityResultVOList;
+    }
+
+
+    public List<ResourcePoolMetricsResultVO> getComputingResourcePoolMetrics(CapacityQueryVO capacityQueryVO) {
+        //computing_power_total	算力容量（PFLOPS）	{province="1",chip_type="npu", chip_model="910B"}
+        //computing_power_allocated_total	已分配算力容量（PFLOPS）	{province="1",chip_type="npu", chip_model="910B"}
+        //server_total	服务器总数	{province="320000",chip_type="npu", chip_model="910B",chip_type="npu",status="operational"}
+        //ai_card_total	加速卡总数	{province="1",chip_model="910B",status="operational"}
+        if (capacityQueryVO == null || capacityQueryVO.getTimeRange() == null || capacityQueryVO.getTimeRange().length < 2) {
+            return new ArrayList<>();
+        }
+
+        String queryTime = capacityQueryVO.getTimeRange()[1];
+        String region = DashboardConstant.CITY;
+        Map<String, String> variables = new HashMap<>();
+        String provinceId = capacityQueryVO.getProvinceId();
+        if (provinceId != null && !DashboardConstant.ALL_PROVINCE.equals(provinceId)) {
+            variables.put(DashboardConstant.PROVINCE_LABEL_NAME, provinceId);
+        }
+
+        List<ProvinceMetricsQueryVO> queryVOList = new ArrayList<>();
+        ProvinceMetricsQueryVO computingPowerTotal = new ProvinceMetricsQueryVO();
+        computingPowerTotal.setVariables(variables);
+        computingPowerTotal.setMetricName(MonitorMetricConst.COMPUTING_POWER_TOTAL);
+        queryVOList.add(computingPowerTotal);
+
+        ProvinceMetricsQueryVO computingPowerAllocatedTotal = new ProvinceMetricsQueryVO();
+        computingPowerAllocatedTotal.setVariables(variables);
+        computingPowerAllocatedTotal.setMetricName(MonitorMetricConst.COMPUTING_POWER_ALLOCATED_TOTAL);
+        queryVOList.add(computingPowerAllocatedTotal);
+
+        ProvinceMetricsQueryVO serverTotal = new ProvinceMetricsQueryVO();
+        serverTotal.setVariables(variables);
+        serverTotal.setMetricName(MonitorMetricConst.SERVER_TOTAL);
+        queryVOList.add(serverTotal);
+
+        ProvinceMetricsQueryVO cardTotal = new ProvinceMetricsQueryVO();
+        cardTotal.setVariables(variables);
+        cardTotal.setMetricName(MonitorMetricConst.AI_CARD_TOTAL);
+        queryVOList.add(cardTotal);
+
+        Map<String, PrometheusResultVO> metricResultMap = prometheusService.queryMetricsByMetricName(queryVOList, region, queryTime);
+        Map<String, Double> capacityMap = sumMetricLatestValueByLabel(metricResultMap,
+                MonitorMetricConst.COMPUTING_POWER_TOTAL, DashboardConstant.CHIP_MODEL_LABEL_NAME);
+        Map<String, Double> allocatedMap = sumMetricLatestValueByLabel(metricResultMap,
+                MonitorMetricConst.COMPUTING_POWER_ALLOCATED_TOTAL, DashboardConstant.CHIP_MODEL_LABEL_NAME);
+        Map<String, Double> serverMap = sumMetricLatestValueByLabel(metricResultMap,
+                MonitorMetricConst.SERVER_TOTAL, DashboardConstant.CHIP_MODEL_LABEL_NAME);
+        Map<String, Double> cardMap = sumMetricLatestValueByLabel(metricResultMap,
+                MonitorMetricConst.AI_CARD_TOTAL, DashboardConstant.CHIP_MODEL_LABEL_NAME);
+
+        Set<String> chipModels = new LinkedHashSet<>();
+        chipModels.addAll(capacityMap.keySet());
+        chipModels.addAll(allocatedMap.keySet());
+        chipModels.addAll(serverMap.keySet());
+        chipModels.addAll(cardMap.keySet());
+
+        List<ResourcePoolMetricsResultVO> poolMetricsResultList = new ArrayList<>();
+        for (String chipModel : chipModels) {
+            double capacityPflops = getMapValue(capacityMap, chipModel);
+            double allocatedPflops = getMapValue(allocatedMap, chipModel);
+            double unallocatedPflops = subtractValue(capacityPflops, allocatedPflops);
+
+            ResourcePoolMetricsResultVO resultVO = new ResourcePoolMetricsResultVO();
+            resultVO.setModelType(chipModel);
+            resultVO.setModelName(chipModel);
+            resultVO.setCapacityPflops(normalizeMetricValue(capacityPflops));
+            resultVO.setAllocatedPflops(normalizeMetricValue(allocatedPflops));
+            resultVO.setUnallocatedPflops(normalizeMetricValue(unallocatedPflops));
+            resultVO.setUtilizationRate(calculateRatio(allocatedPflops, capacityPflops));
+            resultVO.setServerCount(toInteger(serverMap.get(chipModel)));
+            resultVO.setCardCount(toInteger(cardMap.get(chipModel)));
+            poolMetricsResultList.add(resultVO);
+        }
+        if (poolMetricsResultList.isEmpty()) {
+            String result = "[\n" +
+                    "  {\n" +
+                    "    \"modelType\": \"ASCEND_910B\",\n" +
+                    "    \"vendor\": \"HUAWEI\",\n" +
+                    "    \"modelName\": \"910B算力型号\",\n" +
+                    "    \"capacityPflops\": 624,\n" +
+                    "    \"allocatedPflops\": 438,\n" +
+                    "    \"unallocatedPflops\": 186,\n" +
+                    "    \"utilizationRate\": 0.702,\n" +
+                    "    \"serverCount\": 82,\n" +
+                    "    \"cardCount\": 656\n" +
+                    "  },\n" +
+                    "  {\n" +
+                    "    \"modelType\": \"ASCEND_910C\",\n" +
+                    "    \"vendor\": \"HUAWEI\",\n" +
+                    "    \"modelName\": \"910C算力型号\",\n" +
+                    "    \"capacityPflops\": 518,\n" +
+                    "    \"allocatedPflops\": 346,\n" +
+                    "    \"unallocatedPflops\": 172,\n" +
+                    "    \"utilizationRate\": 0.668,\n" +
+                    "    \"serverCount\": 74,\n" +
+                    "    \"cardCount\": 592\n" +
+                    "  },\n" +
+                    "  {\n" +
+                    "    \"modelType\": \"NVIDIA_P800\",\n" +
+                    "    \"vendor\": \"NVIDIA\",\n" +
+                    "    \"modelName\": \"P800算力型号\",\n" +
+                    "    \"capacityPflops\": 624,\n" +
+                    "    \"allocatedPflops\": 438,\n" +
+                    "    \"unallocatedPflops\": 186,\n" +
+                    "    \"utilizationRate\": 0.702,\n" +
+                    "    \"serverCount\": 624,\n" +
+                    "    \"cardCount\": 624\n" +
+                    "  },\n" +
+                    "  {\n" +
+                    "    \"modelType\": \"NVIDIA_GENERAL\",\n" +
+                    "    \"vendor\": \"NVIDIA\",\n" +
+                    "    \"modelName\": \"英伟达算力型号\",\n" +
+                    "    \"capacityPflops\": 518,\n" +
+                    "    \"allocatedPflops\": 346,\n" +
+                    "    \"unallocatedPflops\": 172,\n" +
+                    "    \"utilizationRate\": 0.668,\n" +
+                    "    \"serverCount\": 74,\n" +
+                    "    \"cardCount\": 592\n" +
+                    "  },\n" +
+                    "  {\n" +
+                    "    \"modelType\": \"PPU_ALIBABA\",\n" +
+                    "    \"vendor\": \"ALIBABA\",\n" +
+                    "    \"modelName\": \"PPU算力型号\",\n" +
+                    "    \"capacityPflops\": 624,\n" +
+                    "    \"allocatedPflops\": 438,\n" +
+                    "    \"unallocatedPflops\": 186,\n" +
+                    "    \"utilizationRate\": 0.702,\n" +
+                    "    \"serverCount\": 624,\n" +
+                    "    \"cardCount\": 624\n" +
+                    "  }\n" +
+                    "]";
+            poolMetricsResultList = JSONArray.parseArray(result, ResourcePoolMetricsResultVO.class);
+        }
+        return poolMetricsResultList;
+    }
+
+    public List<ResourcePoolStatsResultVO> getResourcePoolStatsOverview(CapacityQueryVO capacityQueryVO) {
+        String result = "[\n" +
+                "      {\n" +
+                "        \"poolId\": \"ASCEND_910B_POOL_A\",\n" +
+                "        \"poolName\": \"910B池\",\n" +
+                "        \"modelType\": \"ASCEND_910B\",\n" +
+                "        \"capacityPflops\": 96,\n" +
+                "        \"allocatedPflops\": 72,\n" +
+                "        \"unallocatedPflops\": 24,\n" +
+                "        \"utilizationRate\": 0.750,\n" +
+                "        \"serverCount\": 12,\n" +
+                "        \"cardCount\": 96\n" +
+                "      },\n" +
+                "      {\n" +
+                "        \"poolId\": \"ASCEND_910C_POOL_A\",\n" +
+                "        \"poolName\": \"910C池\",\n" +
+                "        \"modelType\": \"ASCEND_910C\",\n" +
+                "        \"capacityPflops\": 86,\n" +
+                "        \"allocatedPflops\": 62,\n" +
+                "        \"unallocatedPflops\": 24,\n" +
+                "        \"utilizationRate\": 0.721,\n" +
+                "        \"serverCount\": 11,\n" +
+                "        \"cardCount\": 88\n" +
+                "      },\n" +
+                "      {\n" +
+                "        \"poolId\": \"NVIDIA_P800_POOL_A\",\n" +
+                "        \"poolName\": \"P800池A\",\n" +
+                "        \"modelType\": \"NVIDIA_P800\",\n" +
+                "        \"capacityPflops\": 72,\n" +
+                "        \"allocatedPflops\": 50,\n" +
+                "        \"unallocatedPflops\": 22,\n" +
+                "        \"utilizationRate\": 0.694,\n" +
+                "        \"serverCount\": 10,\n" +
+                "        \"cardCount\": 80\n" +
+                "      },\n" +
+                "      {\n" +
+                "        \"poolId\": \"NVIDIA_GENERAL_POOL_A\",\n" +
+                "        \"poolName\": \"英伟达池A\",\n" +
+                "        \"modelType\": \"NVIDIA_GENERAL\",\n" +
+                "        \"capacityPflops\": 124,\n" +
+                "        \"allocatedPflops\": 95,\n" +
+                "        \"unallocatedPflops\": 29,\n" +
+                "        \"utilizationRate\": 0.766,\n" +
+                "        \"serverCount\": 18,\n" +
+                "        \"cardCount\": 144\n" +
+                "      },\n" +
+                "      {\n" +
+                "        \"poolId\": \"PPU_POOL_A\",\n" +
+                "        \"poolName\": \"PPU池A\",\n" +
+                "        \"modelType\": \"PPU_ALIBABA\",\n" +
+                "        \"capacityPflops\": 42,\n" +
+                "        \"allocatedPflops\": 25,\n" +
+                "        \"unallocatedPflops\": 17,\n" +
+                "        \"utilizationRate\": 0.595,\n" +
+                "        \"serverCount\": 11,\n" +
+                "        \"cardCount\": 88\n" +
+                "      },\n" +
+                "      {\n" +
+                "        \"poolId\": \"RESOURCE_POOL_A\",\n" +
+                "        \"poolName\": \"资源池A\",\n" +
+                "        \"modelType\": \"ASCEND_910B\",\n" +
+                "        \"capacityPflops\": 96,\n" +
+                "        \"allocatedPflops\": 72,\n" +
+                "        \"unallocatedPflops\": 24,\n" +
+                "        \"utilizationRate\": 0.750,\n" +
+                "        \"serverCount\": 12,\n" +
+                "        \"cardCount\": 96\n" +
+                "      },\n" +
+                "      {\n" +
+                "        \"poolId\": \"RESOURCE_POOL_B\",\n" +
+                "        \"poolName\": \"资源池B\",\n" +
+                "        \"modelType\": \"ASCEND_910C\",\n" +
+                "        \"capacityPflops\": 518,\n" +
+                "        \"allocatedPflops\": 346,\n" +
+                "        \"unallocatedPflops\": 172,\n" +
+                "        \"utilizationRate\": 0.668,\n" +
+                "        \"serverCount\": 74,\n" +
+                "        \"cardCount\": 592\n" +
+                "      },\n" +
+                "      {\n" +
+                "        \"poolId\": \"NVIDIA_P800_POOL_B\",\n" +
+                "        \"poolName\": \"P800池B\",\n" +
+                "        \"modelType\": \"NVIDIA_P800\",\n" +
+                "        \"capacityPflops\": 72,\n" +
+                "        \"allocatedPflops\": 50,\n" +
+                "        \"unallocatedPflops\": 22,\n" +
+                "        \"utilizationRate\": 0.694,\n" +
+                "        \"serverCount\": 10,\n" +
+                "        \"cardCount\": 80\n" +
+                "      },\n" +
+                "      {\n" +
+                "        \"poolId\": \"NVIDIA_GENERAL_POOL_B\",\n" +
+                "        \"poolName\": \"英伟达池B\",\n" +
+                "        \"modelType\": \"NVIDIA_GENERAL\",\n" +
+                "        \"capacityPflops\": 124,\n" +
+                "        \"allocatedPflops\": 95,\n" +
+                "        \"unallocatedPflops\": 29,\n" +
+                "        \"utilizationRate\": 0.766,\n" +
+                "        \"serverCount\": 18,\n" +
+                "        \"cardCount\": 144\n" +
+                "      },\n" +
+                "      {\n" +
+                "        \"poolId\": \"PPU_POOL_B\",\n" +
+                "        \"poolName\": \"PPU池B\",\n" +
+                "        \"modelType\": \"PPU_ALIBABA\",\n" +
+                "        \"capacityPflops\": 42,\n" +
+                "        \"allocatedPflops\": 25,\n" +
+                "        \"unallocatedPflops\": 17,\n" +
+                "        \"utilizationRate\": 0.595,\n" +
+                "        \"serverCount\": 11,\n" +
+                "        \"cardCount\": 88\n" +
+                "      }\n" +
+                "    ]";
+        List<ResourcePoolStatsResultVO> resourcePoolStatsResultVOList = JSONArray.parseArray(result, ResourcePoolStatsResultVO.class);
+        return resourcePoolStatsResultVOList;
     }
 
     private Map<String, Double> sumMetricLatestValueByProvince(Map<String, PrometheusResultVO> metricResultMap, String metricName) {
@@ -205,13 +511,13 @@ public class ComputingPowerCapacityServiceImpl implements ComputingPowerCapacity
                 continue;
             }
             Double currentValue = result.get(provinceCode);
-            result.put(provinceCode, (currentValue == null ? 0D : currentValue) + extractLatestValue(resultItem));
+            result.put(provinceCode, addValue(currentValue == null ? 0D : currentValue, extractLatestValue(resultItem)));
         }
         return result;
     }
 
     private Map<String, Double> sumMetricLatestValueByLabel(Map<String, PrometheusResultVO> metricResultMap,
-                                                           String metricName, String labelName) {
+                                                            String metricName, String labelName) {
         Map<String, Double> result = new LinkedHashMap<>();
         if (metricResultMap == null || metricResultMap.isEmpty()) {
             return result;
@@ -226,7 +532,7 @@ public class ComputingPowerCapacityServiceImpl implements ComputingPowerCapacity
                 continue;
             }
             Double currentValue = result.get(labelValue);
-            result.put(labelValue, (currentValue == null ? 0D : currentValue) + extractLatestValue(resultItem));
+            result.put(labelValue, addValue(currentValue == null ? 0D : currentValue, extractLatestValue(resultItem)));
         }
         return result;
     }
@@ -292,7 +598,16 @@ public class ComputingPowerCapacityServiceImpl implements ComputingPowerCapacity
 
     private double getMapValue(Map<String, Double> map, String key) {
         Double value = map.get(key);
-        return value == null ? 0D : value;
+        return value == null ? 0D : normalizeMetricValue(value);
+    }
+
+    private Integer toInteger(Double value) {
+        if (value == null) {
+            return 0;
+        }
+        return BigDecimal.valueOf(value)
+                .setScale(0, RoundingMode.HALF_UP)
+                .intValue();
     }
 
     private double sumMetricLatestValue(Map<String, PrometheusResultVO> metricResultMap, String metricName) {
@@ -305,7 +620,7 @@ public class ComputingPowerCapacityServiceImpl implements ComputingPowerCapacity
         }
         double total = 0D;
         for (Map<String, Object> resultItem : resultVO.getResult()) {
-            total += extractLatestValue(resultItem);
+            total = addValue(total, extractLatestValue(resultItem));
         }
         return total;
     }
@@ -367,18 +682,58 @@ public class ComputingPowerCapacityServiceImpl implements ComputingPowerCapacity
         if (total == 0D) {
             return 0D;
         }
-        return part / total * 100D;
+        return toMetricDecimal(part)
+                .multiply(BigDecimal.valueOf(100))
+                .divide(toMetricDecimal(total), VALUE_SCALE, RoundingMode.HALF_UP)
+                .doubleValue();
+    }
+
+    private double calculateRatio(double part, double total) {
+        if (total == 0D) {
+            return 0D;
+        }
+        return toMetricDecimal(part)
+                .divide(toMetricDecimal(total), VALUE_SCALE, RoundingMode.HALF_UP)
+                .stripTrailingZeros()
+                .doubleValue();
+    }
+
+    private double addValue(double left, double right) {
+        return toMetricDecimal(left)
+                .add(toMetricDecimal(right))
+                .setScale(VALUE_SCALE, RoundingMode.HALF_UP)
+                .stripTrailingZeros()
+                .doubleValue();
+    }
+
+    private double subtractValue(double left, double right) {
+        return toMetricDecimal(left)
+                .subtract(toMetricDecimal(right))
+                .setScale(VALUE_SCALE, RoundingMode.HALF_UP)
+                .stripTrailingZeros()
+                .doubleValue();
+    }
+
+    private double normalizeMetricValue(double value) {
+        return toMetricDecimal(value)
+                .stripTrailingZeros()
+                .doubleValue();
+    }
+
+    private BigDecimal toMetricDecimal(double value) {
+        return BigDecimal.valueOf(normalizeDouble(value))
+                .setScale(VALUE_SCALE, RoundingMode.HALF_UP);
     }
 
     private String formatValue(double value) {
-        return BigDecimal.valueOf(value)
+        return toMetricDecimal(value)
                 .stripTrailingZeros()
                 .toPlainString();
     }
 
     private String formatRate(double value) {
-        return BigDecimal.valueOf(value)
-                .setScale(2, RoundingMode.HALF_UP)
+        return BigDecimal.valueOf(normalizeDouble(value))
+                .setScale(RATE_SCALE, RoundingMode.HALF_UP)
                 .stripTrailingZeros()
                 .toPlainString();
     }
