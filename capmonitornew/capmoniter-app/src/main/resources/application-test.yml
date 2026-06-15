@@ -43,10 +43,6 @@ spring:
     connection-timeout: 30000
     connection-test-query: SELECT 1
   type: com.zaxxer.hikari.HikariDataSource
-  session:
-    store-type: redis
-    redis:
-      namespace: cap
 
   # 允许 Bean 定义覆盖
   main:
@@ -58,28 +54,6 @@ prometheus:
 xxl:
   job:
     enable: false
-
-nari:
-  ndp:
-    web:
-      security:
-        host: http://127.0.0.1
-        cors:
-          allowed-origins:
-            - http://127.0.0.1
-            - http://localhost
-          allowed-methods:
-            - GET
-            - POST
-            - PUT
-            - DELETE
-            - OPTIONS
-          allowed-headers:
-            - "*"
-          allow-credentials: true
-          max-age: 3600
-        gird-run-mode: grid_performance
-
 
 # 日志
 logging:

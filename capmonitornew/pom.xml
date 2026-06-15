@@ -120,26 +120,6 @@
                 <artifactId>xstream</artifactId>
                 <version>1.4.10</version>
             </dependency>
-            <dependency>
-                <groupId>io.jsonwebtoken</groupId>
-                <artifactId>jjwt</artifactId>
-                <version>0.9.1</version>
-            </dependency>
-            <dependency>
-                <groupId>com.auth0</groupId>
-                <artifactId>java-jwt</artifactId>
-                <version>4.4.0</version>
-            </dependency>
-            <dependency>
-                <groupId>commons-codec</groupId>
-                <artifactId>commons-codec</artifactId>
-                <version>1.15</version>
-            </dependency>
-            <dependency>
-                <groupId>com.nari.dp.security</groupId>
-                <artifactId>ndp-security-self-spring-boot-starter</artifactId>
-                <version>1.0.6-SNAPSHOT</version>
-            </dependency>
             <!-- PostgreSQL驱动 -->
             <dependency>
                 <groupId>org.postgresql</groupId>
@@ -152,6 +132,17 @@
                 <groupId>com.github.pagehelper</groupId>
                 <artifactId>pagehelper-spring-boot-starter</artifactId>
                 <version>2.1.0</version>
+            </dependency>
+            <dependency>
+                <groupId>com.github.pagehelper</groupId>
+                <artifactId>pagehelper</artifactId>
+                <version>5.3.3</version>
+            </dependency>
+            <!-- 与 MyBatis-Plus 3.5.3.1 保持一致，避免被 PageHelper 6.x 带入 jsqlparser 4.7 -->
+            <dependency>
+                <groupId>com.github.jsqlparser</groupId>
+                <artifactId>jsqlparser</artifactId>
+                <version>4.4</version>
             </dependency>
 
             <!-- Knife4j API文档 -->

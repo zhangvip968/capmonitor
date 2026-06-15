@@ -58,40 +58,6 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-actuator</artifactId>
         </dependency>
-        <!-- Security安全认证 -->
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-security</artifactId>
-        </dependency>
-
-        <!-- Session Redis共享 -->
-        <dependency>
-            <groupId>org.springframework.session</groupId>
-            <artifactId>spring-session-data-redis</artifactId>
-        </dependency>
-        <!-- ndp-security JDBC Session 配置依赖（含 PostgreSqlJdbcIndexedSessionRepositoryCustomizer） -->
-        <dependency>
-            <groupId>org.springframework.session</groupId>
-            <artifactId>spring-session-jdbc</artifactId>
-        </dependency>
-        <!-- Spring Cache支持 -->
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-cache</artifactId>
-        </dependency>
-        <!-- Quartz 定时任务框架（安全包依赖） -->
-
-        <!-- 外部权限包 -->
-        <dependency>
-            <groupId>com.nari.dp.security</groupId>
-            <artifactId>ndp-security-self-spring-boot-starter</artifactId>
-        </dependency>
-        <!-- Web 公共组件（安全包依赖） -->
-        <dependency>
-            <groupId>com.nari.dp.web</groupId>
-            <artifactId>ndp-web-common</artifactId>
-            <version>1.0.2-SNAPSHOT</version>
-        </dependency>
         <dependency>
             <groupId>io.swagger.core.v3</groupId>
             <artifactId>swagger-annotations</artifactId>
