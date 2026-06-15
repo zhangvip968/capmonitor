@@ -81,7 +81,7 @@ CREATE TRIGGER trigger_prom_region_update_time
 
 
 INSERT INTO prom_region (region_code, region_name, parent_code, level, sort) VALUES
-                                                                                 ('all','全网',NULL,1,0),
+                                                                                 ('1','全网',NULL,1,0),
                                                                                  ('110000','北京市','all',2,1),
                                                                                  ('120000','天津市','all',2,2),
                                                                                  ('130000','河北省','all',2,3),
@@ -116,3 +116,132 @@ INSERT INTO prom_region (region_code, region_name, parent_code, level, sort) VAL
                                                                                  ('710000','台湾省','all',2,32),
                                                                                  ('810000','香港特别行政区','all',2,33),
                                                                                  ('820000','澳门特别行政区','all',2,34);
+
+
+-- 添加总部指标编码字段
+ALTER TABLE prom_metric_lib
+    ADD COLUMN IF NOT EXISTS hq_metric_code VARCHAR(64) NOT NULL DEFAULT '';
+-- 添加字段注释
+COMMENT ON COLUMN prom_metric_lib.hq_metric_code IS '总部指标编码';
+
+-- 添加标签名称映射字段
+ALTER TABLE prom_metric_lib
+    ADD COLUMN IF NOT EXISTS label_name_map JSONB DEFAULT NULL;
+-- 添加字段注释
+COMMENT ON COLUMN prom_metric_lib.label_name_map IS '标签名称映射，如{"instance":"实例","job":"任务"}，将标签key替换为中文显示名';
+
+
+
+-- XXL-JOB PostgreSQL 完整初始化脚本
+DROP TABLE IF EXISTS xxl_job_log_report;
+DROP TABLE IF EXISTS xxl_job_log_glue;
+DROP TABLE IF EXISTS xxl_job_log;
+DROP TABLE IF EXISTS xxl_job_info;
+DROP TABLE IF EXISTS xxl_job_registry;
+DROP TABLE IF EXISTS xxl_job_group;
+DROP TABLE IF EXISTS xxl_job_user;
+DROP TABLE IF EXISTS xxl_job_lock;
+
+-- 任务组
+CREATE TABLE xxl_job_group (
+                               id SERIAL PRIMARY KEY,
+                               app_name VARCHAR(64) NOT NULL,
+                               title VARCHAR(12) NOT NULL,
+                               address_type INT2 NOT NULL DEFAULT 0,
+                               address_list TEXT,
+                               update_time TIMESTAMP
+);
+
+-- 任务信息
+CREATE TABLE xxl_job_info (
+                              id SERIAL PRIMARY KEY,
+                              job_group INT NOT NULL,
+                              job_desc VARCHAR(255) NOT NULL,
+                              add_time TIMESTAMP,
+                              update_time TIMESTAMP,
+                              author VARCHAR(30),
+                              alarm_email VARCHAR(255),
+                              schedule_type VARCHAR(50) NOT NULL DEFAULT 'NONE',
+                              schedule_conf VARCHAR(128),
+                              misfire_strategy INT2 NOT NULL DEFAULT 3,
+                              executor_route_strategy VARCHAR(50),
+                              executor_handler VARCHAR(255),
+                              executor_param TEXT,
+                              executor_block_strategy VARCHAR(50),
+                              executor_timeout INT NOT NULL DEFAULT 0,
+                              executor_fail_retry_count INT NOT NULL DEFAULT 0,
+                              glue_type VARCHAR(50),
+                              glue_source TEXT,
+                              glue_remark VARCHAR(128),
+                              glue_updatetime TIMESTAMP,
+                              child_jobid VARCHAR(255),
+                              trigger_status INT2 NOT NULL DEFAULT 0,
+                              trigger_last_time INT8 NOT NULL DEFAULT 0,
+                              trigger_next_time INT8 NOT NULL DEFAULT 0
+);
+
+-- 执行器注册
+CREATE TABLE xxl_job_registry (
+                                  id SERIAL PRIMARY KEY,
+                                  registry_group VARCHAR(50) NOT NULL,
+                                  registry_key VARCHAR(255) NOT NULL,
+                                  registry_value VARCHAR(255) NOT NULL,
+                                  update_time TIMESTAMP
+);
+
+-- 日志
+CREATE TABLE xxl_job_log (
+                             id SERIAL PRIMARY KEY,
+                             job_group INT NOT NULL,
+                             job_id INT NOT NULL,
+                             executor_address VARCHAR(255),
+                             executor_handler VARCHAR(255),
+                             executor_param TEXT,
+                             executor_sharding_param VARCHAR(20),
+                             executor_fail_retry_count INT NOT NULL DEFAULT 0,
+                             trigger_time TIMESTAMP,
+                             trigger_code INT NOT NULL,
+                             trigger_msg TEXT,
+                             handle_time TIMESTAMP,
+                             handle_code INT NOT NULL,
+                             handle_msg TEXT,
+                             alarm_status INT2 NOT NULL DEFAULT 0
+);
+
+-- 日志报表
+CREATE TABLE xxl_job_log_report (
+                                    id SERIAL PRIMARY KEY,
+                                    trigger_day TIMESTAMP NOT NULL,
+                                    running_count INT NOT NULL DEFAULT 0,
+                                    suc_count INT NOT NULL DEFAULT 0,
+                                    fail_count INT NOT NULL DEFAULT 0,
+                                    update_time TIMESTAMP NOT NULL
+);
+
+-- GLUE 日志
+CREATE TABLE xxl_job_log_glue (
+                                  id SERIAL PRIMARY KEY,
+                                  job_id INT NOT NULL,
+                                  glue_source TEXT,
+                                  glue_remark VARCHAR(128) NOT NULL,
+                                  add_time TIMESTAMP,
+                                  update_time TIMESTAMP
+);
+
+-- 用户
+CREATE TABLE xxl_job_user (
+                              id SERIAL PRIMARY KEY,
+                              username VARCHAR(50) NOT NULL,
+                              password VARCHAR(50) NOT NULL,
+                              role INT2 NOT NULL,
+                              permission VARCHAR(255)
+);
+
+-- 锁
+CREATE TABLE xxl_job_lock (
+                              lock_name VARCHAR(50) PRIMARY KEY
+);
+
+-- 初始化数据
+INSERT INTO xxl_job_user (username, password, role, permission) VALUES ('admin', 'e10adc3949ba59abbe56e057f20f883e', 1, NULL);
+INSERT INTO xxl_job_lock (lock_name) VALUES ('schedule_lock');

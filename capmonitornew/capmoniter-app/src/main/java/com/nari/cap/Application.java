@@ -7,7 +7,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 
 @SpringBootApplication
 @Configurable
-@MapperScan({"com.nari.cap.infrastructure.dao", "com.nari.cap.domain.server.mapper"})
+@MapperScan({"com.nari.cap.infrastructure.dao", "com.nari.cap.domain.server.mapper","com.nari.cap.trigger.http.model"})
 public class Application {
 
     public static void main(String[] args){

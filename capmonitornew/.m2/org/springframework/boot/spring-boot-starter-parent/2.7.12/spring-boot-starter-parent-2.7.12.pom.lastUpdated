@@ -1,0 +1,8 @@
+#NOTE: This is a Maven Resolver internal implementation file, its format can be changed without prior notice.
+#Tue Jun 09 16:28:13 CST 2026
+@default-aliyun-https\://maven.aliyun.com/repository/public/.lastUpdated=1780993693314
+https\://repo.osgeo.org/repository/release/.error=Could not transfer artifact org.springframework.boot\:spring-boot-starter-parent\:pom\:2.7.12 from/to osgeo-release (https\://repo.osgeo.org/repository/release/)\: Permission denied\: connect
+http\://maven.aliyun.com/nexus/content/groups/public/.error=Could not transfer artifact org.springframework.boot\:spring-boot-starter-parent\:pom\:2.7.12 from/to nexus-aliyun (http\://maven.aliyun.com/nexus/content/groups/public/)\: Permission denied\: connect
+@default-nexus-aliyun-http\://maven.aliyun.com/nexus/content/groups/public/.lastUpdated=1780993693289
+https\://maven.aliyun.com/repository/public/.error=Could not transfer artifact org.springframework.boot\:spring-boot-starter-parent\:pom\:2.7.12 from/to aliyun (https\://maven.aliyun.com/repository/public)\: Permission denied\: connect
+@default-osgeo-release-https\://repo.osgeo.org/repository/release/.lastUpdated=1780993693222

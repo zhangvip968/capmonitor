@@ -10,5 +10,8 @@ public interface IPrometheusRepository {
 
     PrometheusResultVO queryRange(PrometheusRangeQueryVO rangeQueryVO);
 
-}
+    PrometheusResultVO queryVictoriaMetrics(PrometheusQueryVO queryVO);
 
+    PrometheusResultVO queryRangeVictoriaMetrics(PrometheusRangeQueryVO rangeQueryVO);
+
+}

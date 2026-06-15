@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.nari.cap.infrastructure.dao.PromMetricLibMapper">
+
+    <!-- 基础结果映射，对应 PromMetricLibPO 持久化对象 -->
+    <resultMap id="BaseResultMap" type="com.nari.cap.infrastructure.dao.po.PromMetricLibPO">
+        <id column="id" property="id"/>
+        <result column="region" property="region"/>
+        <result column="metric_name" property="metricName"/>
+        <result column="metric_chn_name" property="metricChnName"/>
+        <result column="promql" property="promql"/>
+        <result column="unit" property="unit"/>
+        <result column="metric_type" property="metricType"/>
+        <result column="business_domain" property="businessDomain"/>
+        <result column="level" property="level"/>
+        <result column="labels" property="labels"/>
+        <result column="label_name_map" property="labelNameMap"/>
+        <result column="hq_metric_code" property="hqMetricCode"/>
+        <result column="status" property="status"/>
+        <result column="create_time" property="createTime"/>
+        <result column="update_time" property="updateTime"/>
+    </resultMap>
+
+    <!-- 基础字段列表 -->
+    <sql id="Base_Column_List">
+        id, region, metric_name, metric_chn_name, promql,
+        unit, metric_type, business_domain, level, labels,
+        label_name_map, hq_metric_code, status, create_time, update_time
+    </sql>
+
+    <!-- 查询所有启用状态的指标配置（status=1） -->
+    <select id="queryEnabledMetrics" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM prom_metric_lib
+        WHERE status = 1
+    </select>
+
+    <!-- 根据区域编码和指标英文名称精确查询（region+metric_name唯一约束） -->
+    <select id="queryByRegionAndMetricName" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM prom_metric_lib
+        WHERE status = 1
+          AND region = #{region}
+          AND metric_name = #{metricName}
+          
+    </select>
+
+    <!-- 根据区域编码查询该区域所有启用状态的指标配置 -->
+    <select id="queryEnabledByRegion" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM prom_metric_lib
+        WHERE status = 1
+          AND region = #{region}
+    </select>
+
+    <!-- 根据区域编码和多个指标名批量查询 -->
+    <select id="queryByRegionAndMetricNames" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM prom_metric_lib
+        WHERE status = 1
+        <if test="region != null and region != null">
+            AND region = #{region}
+        </if>
+          AND metric_name IN
+        <foreach collection="metricNames" item="name" open="(" separator="," close=")">
+            #{name}
+        </foreach>
+    </select>
+
+</mapper>

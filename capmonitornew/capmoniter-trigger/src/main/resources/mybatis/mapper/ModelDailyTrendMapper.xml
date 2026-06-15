@@ -1,0 +1,179 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.nari.cap.trigger.http.model.ModelDailyTrendMapper">
+
+    <!-- 获取模型运营统计数据 -->
+    <select id="getModelStats" resultType="com.nari.cap.trigger.http.model.ModelStatsVO">
+        WITH stats AS (
+        SELECT
+        COUNT(DISTINCT model_type)::INTEGER AS model_count,
+        COUNT(DISTINCT model_category)::INTEGER AS model_category_count,
+        COALESCE(SUM(total_invocations), 0) AS total_invocations_actual,
+        ROUND(COALESCE(SUM(total_invocations), 0)::NUMERIC / 10000.0, 3) AS total_invocations,
+        ROUND(COALESCE(SUM(total_tokens), 0)::NUMERIC, 1) AS total_tokens,
+        ROUND(COALESCE(SUM(input_tokens), 0)::NUMERIC, 1) AS input_tokens,
+        ROUND(COALESCE(SUM(output_tokens), 0)::NUMERIC, 1) AS output_tokens,
+        CASE
+        WHEN COALESCE(SUM(total_tokens), 0) = 0 THEN 0
+        ELSE ROUND(COALESCE(SUM(input_tokens), 0)::NUMERIC / SUM(total_tokens) * 100, 1)
+        END AS input_tokens_ratio,
+        CASE
+        WHEN COALESCE(SUM(total_tokens), 0) = 0 THEN 0
+        ELSE ROUND(COALESCE(SUM(output_tokens), 0)::NUMERIC / SUM(total_tokens) * 100, 1)
+        END AS output_tokens_ratio,
+        CASE
+        WHEN COALESCE(SUM(total_invocations), 0) = 0 THEN 0
+        ELSE ROUND((SUM((success_rate / 100) * total_invocations)::NUMERIC / SUM(total_invocations)) * 100, 2)
+        END AS success_rate,
+        ROUND(COALESCE(SUM(total_invocations * (1 - success_rate / 100)), 0)::NUMERIC / 10000.0, 1) AS failed_requests
+        FROM model_daily_trend
+        WHERE status = 1
+        <if test="startDate != null and endDate != null">
+            AND stat_date BETWEEN #{startDate} AND #{endDate}
+        </if>
+        <if test="provinceCode != null and provinceCode != ''">
+            AND province_code = #{provinceCode}
+        </if>
+        )
+        SELECT
+        model_count,
+        model_category_count,
+        total_invocations_actual,
+        total_invocations,
+        total_tokens,
+        input_tokens,
+        input_tokens_ratio,
+        output_tokens,
+        output_tokens_ratio,
+        success_rate,
+        failed_requests
+        FROM stats
+    </select>
+
+    <!-- 获取上周同期的调用总量 -->
+    <select id="getLastWeekTotalInvocations" resultType="java.lang.Long">
+        SELECT COALESCE(SUM(total_invocations), 0)::BIGINT
+        FROM model_daily_trend
+        WHERE status = 1
+        AND stat_date BETWEEN #{lastWeekStart} AND #{lastWeekEnd}
+        <if test="provinceCode != null and provinceCode != ''">
+            AND province_code = #{provinceCode}
+        </if>
+    </select>
+
+    <!-- 获取模型详情统计数据 -->
+    <select id="getModelDetailStats" resultType="com.nari.cap.trigger.http.model.ModelDetailStatsVO">
+        SELECT
+        ROUND(AVG(model_concurrency)::NUMERIC, 0)::INTEGER AS modelConcurrency,
+        COALESCE(SUM(total_invocations), 0) AS totalInvocations,
+        ROUND(COALESCE(SUM(total_tokens), 0)::NUMERIC, 1) AS totalTokens,
+        ROUND(COALESCE(SUM(input_tokens), 0)::NUMERIC, 1) AS inputTokens,
+        ROUND(COALESCE(SUM(output_tokens), 0)::NUMERIC, 1) AS outputTokens,
+        ROUND(AVG(ttft)::NUMERIC, 2) AS ttft,
+        ROUND(AVG(tpot)::NUMERIC, 2) AS tpot,
+        ROUND(AVG(success_rate)::NUMERIC, 2) AS successRate,
+        stat_date AS statDate
+        FROM model_daily_trend
+        WHERE status = 1
+        <if test="startDate != null and endDate != null">
+            AND stat_date BETWEEN #{startDate} AND #{endDate}
+        </if>
+        <if test="provinceCode != null and provinceCode != ''">
+            AND province_code = #{provinceCode}
+        </if>
+        <if test="modelType != null and modelType != ''">
+            AND model_type = #{modelType}
+        </if>
+        GROUP BY stat_date
+        ORDER BY stat_date ASC, totalInvocations DESC
+    </select>
+
+    <!-- 按省份统计Token数据 -->
+    <select id="getProvinceTokenStats" resultType="com.nari.cap.trigger.http.model.ProvinceTokenStatsVO">
+        SELECT
+            province_code AS provinceCode,
+            province_name AS provinceName,
+            ROUND(COALESCE(SUM(total_tokens), 0)::NUMERIC, 1) AS totalTokens,
+            ROUND(COALESCE(SUM(input_tokens), 0)::NUMERIC, 1) AS inputTokens,
+            CASE
+                WHEN COALESCE(SUM(total_tokens), 0) = 0 THEN 0
+                ELSE ROUND(COALESCE(SUM(input_tokens), 0)::NUMERIC / SUM(total_tokens) * 100, 1)
+                END AS inputRatio,
+            ROUND(COALESCE(SUM(output_tokens), 0)::NUMERIC, 1) AS outputTokens,
+            CASE
+                WHEN COALESCE(SUM(total_tokens), 0) = 0 THEN 0
+                ELSE ROUND(COALESCE(SUM(output_tokens), 0)::NUMERIC / SUM(total_tokens) * 100, 1)
+                END AS outputRatio
+        FROM model_daily_trend
+        WHERE status = 1
+        <if test="startDate != null and endDate != null">
+            AND stat_date BETWEEN #{startDate} AND #{endDate}
+        </if>
+        GROUP BY province_code, province_name
+        ORDER BY totalTokens DESC
+    </select>
+
+    <!-- 查询模型分类及其模型类型数量及占比（model_type 去重） -->
+    <select id="getModelCategoryTypeRatio" resultType="com.nari.cap.trigger.http.model.ModelCategoryTypeRatioVO">
+        WITH category_type_stats AS (
+        SELECT
+        model_category,
+        COUNT(DISTINCT model_type) AS model_type_count
+        FROM model_daily_trend
+        WHERE status = 1
+        <if test="startDate != null and endDate != null">
+            AND stat_date BETWEEN #{startDate} AND #{endDate}
+        </if>
+        <if test="provinceCode != null and provinceCode != ''">
+            AND province_code = #{provinceCode}
+        </if>
+        GROUP BY model_category
+        ),
+        total_stats AS (
+        SELECT SUM(model_type_count) AS total_model_types
+        FROM category_type_stats
+        )
+        SELECT
+        cts.model_category AS modelCategory,
+        cts.model_type_count AS modelTypeCount,
+        ROUND(cts.model_type_count::NUMERIC / ts.total_model_types * 100, 2) AS modelTypePercentage
+        FROM category_type_stats cts, total_stats ts
+        WHERE ts.total_model_types > 0
+        ORDER BY modelTypePercentage DESC
+    </select>
+
+    <!-- 查询模型调用明细 -->
+    <select id="getModelCallDetail" resultType="com.nari.cap.trigger.http.model.ModelCallDetailVO">
+        SELECT
+        model_type AS modelType,
+        model_category AS modelCategory,
+        COALESCE(SUM(total_invocations), 0) AS totalInvocations,
+        ROUND(COALESCE(SUM(total_tokens), 0)::NUMERIC, 1) AS totalTokens,
+        ROUND(COALESCE(AVG(success_rate), 0)::NUMERIC, 2) AS successRate
+        FROM model_daily_trend
+        WHERE status = 1
+        <if test="startDate != null and endDate != null">
+            AND stat_date BETWEEN #{startDate} AND #{endDate}
+        </if>
+        <if test="provinceCode != null and provinceCode != ''">
+            AND province_code = #{provinceCode}
+        </if>
+        GROUP BY model_type, model_category
+        ORDER BY totalInvocations DESC
+    </select>
+
+    <!-- 查询去重模型类型下拉列表 -->
+    <select id="getModelTypeList" resultType="com.nari.cap.trigger.http.model.ModelTypeVO">
+        SELECT DISTINCT
+        model_type AS modelType
+        FROM model_daily_trend
+        WHERE status = 1
+        <if test="startDate != null and endDate != null">
+            AND stat_date BETWEEN #{startDate} AND #{endDate}
+        </if>
+        <if test="provinceCode != null and provinceCode != ''">
+            AND province_code = #{provinceCode}
+        </if>
+        ORDER BY model_type ASC
+    </select>
+</mapper>
