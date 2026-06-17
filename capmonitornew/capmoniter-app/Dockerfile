@@ -1,17 +1,17 @@
 # 基础镜像
-FROM openjdk:8-jre-slim
+FROM maven:3.5.0-jdk-8-alpine
 
 # 作者
 MAINTAINER xiaofuge
 
 # 配置
-ENV PARAMS=""
+ENV PARAMS="--spring.config.location=/app/config/application.yml   --logging.config=/app/config/logback-spring.xml"
 
 # 时区
 ENV TZ=PRC
 RUN ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone
 
 # 添加应用
-ADD target/capmoniter-app.jar /capmoniter-app.jar
+ADD ./capmoniter-app.jar /capmoniter-app.jar
 
 ENTRYPOINT ["sh","-c","java -jar $JAVA_OPTS /capmoniter-app.jar $PARAMS"]

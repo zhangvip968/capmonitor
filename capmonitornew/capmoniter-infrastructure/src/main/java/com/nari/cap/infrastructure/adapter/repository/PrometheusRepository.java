@@ -1,6 +1,5 @@
 package com.nari.cap.infrastructure.adapter.repository;
 
-import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
 import com.nari.cap.domain.prometheus.adapter.repository.IPrometheusRepository;
@@ -72,7 +71,7 @@ public class PrometheusRepository implements IPrometheusRepository {
      */
     @Override
     public PrometheusResultVO query(PrometheusQueryVO queryVO) {
-        return doInstantQuery(prometheusBaseUrl, QUERY_API, queryVO, null, false);
+        return doInstantQuery(prometheusBaseUrl, QUERY_API, queryVO, null, true);
     }
 
     /**
@@ -85,7 +84,7 @@ public class PrometheusRepository implements IPrometheusRepository {
      */
     @Override
     public PrometheusResultVO queryRange(PrometheusRangeQueryVO rangeQueryVO) {
-        return doRangeQuery(prometheusBaseUrl, QUERY_RANGE_API, rangeQueryVO, null, false);
+        return doRangeQuery(prometheusBaseUrl, QUERY_RANGE_API, rangeQueryVO, null, true);
     }
 
     /**
@@ -189,6 +188,9 @@ public class PrometheusRepository implements IPrometheusRepository {
      * @throws RuntimeException 当status不是success时
      */
     private void validateResponseStatus(JSONObject response) {
+        if (response == null) {
+            throw new RuntimeException("Prometheus query failed, response is null");
+        }
         if (!"success".equalsIgnoreCase(response.getString("status"))) {
             throw new RuntimeException("Prometheus query failed, response=" + response.toJSONString());
         }
@@ -205,24 +207,116 @@ public class PrometheusRepository implements IPrometheusRepository {
      * @return 结构化的查询结果
      */
     private PrometheusResultVO buildPrometheusResult(JSONObject response) {
-        JSONObject data = response.getJSONObject("data");
-        JSONArray result = data == null ? new JSONArray() : data.getJSONArray("result");
+        if (response == null) {
+            return PrometheusResultVO.builder()
+                    .status("error")
+                    .result(new ArrayList<>())
+                    .build();
+        }
+        Map<String, Object> data = asStringMap(response.get("data"));
+        String resultType = data == null ? null : asString(data.get("resultType"));
+        Object resultObj = data == null ? null : data.get("result");
+        List<Map<String, Object>> results = parsePrometheusResults(resultType, resultObj);
+        return PrometheusResultVO.builder()
+                .status(response.getString("status"))
+                .resultType(resultType)
+                .result(results)
+                .build();
+    }
+
+    /**
+     * 解析 Prometheus 查询结果。
+     * <ul>
+     *   <li>scalar：result 为 [timestamp, value]</li>
+     *   <li>vector：result 为 [{metric, value}, ...]</li>
+     *   <li>matrix：result 为 [{metric, values}, ...]</li>
+     * </ul>
+     */
+    private List<Map<String, Object>> parsePrometheusResults(String resultType, Object resultObj) {
         List<Map<String, Object>> results = new ArrayList<>();
-        if (result != null) {
-            for (int i = 0; i < result.size(); i++) {
-                JSONObject item = result.getJSONObject(i);
+        if (resultObj == null) {
+            return results;
+        }
+        if ("scalar".equalsIgnoreCase(resultType)) {
+            List<?> scalarPair = asList(resultObj);
+            if (scalarPair != null && scalarPair.size() >= 2) {
                 Map<String, Object> row = new LinkedHashMap<>();
-                row.put("metric", item.getJSONObject("metric"));
+                row.put("metric", new LinkedHashMap<>());
+                row.put("value", scalarPair);
+                results.add(row);
+            }
+            return results;
+        }
+        int resultSize = resultSize(resultObj);
+        for (int i = 0; i < resultSize; i++) {
+            try {
+                Object rawItem = resultElementAt(resultObj, i);
+                Map<String, Object> item = asStringMap(rawItem);
+                if (item == null) {
+                    log.warn("Prometheus result item is not an object at index {}, resultType={}, value={}",
+                            i, resultType, rawItem);
+                    continue;
+                }
+                Map<String, Object> row = new LinkedHashMap<>();
+                Map<String, Object> metric = asStringMap(item.get("metric"));
+                row.put("metric", metric != null ? metric : new LinkedHashMap<>());
                 row.put("value", item.get("value"));
                 row.put("values", item.get("values"));
                 results.add(row);
+            } catch (Exception e) {
+                log.warn("Failed to parse Prometheus result item at index {}: {}", i, e.getMessage());
             }
         }
-        return PrometheusResultVO.builder()
-                .status(response.getString("status"))
-                .resultType(data == null ? null : data.getString("resultType"))
-                .result(results)
-                .build();
+        return results;
+    }
+
+    /**
+     * fastjson2 兼容层下 {@link JSONArray#getJSONObject(int)} 会对已解析的 Map 再次反序列化，
+     * 可能抛出 JSONException。统一通过 {@link #get(int)} 读取原始元素。
+     */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> asStringMap(Object value) {
+        if (value instanceof Map) {
+            return (Map<String, Object>) value;
+        }
+        return null;
+    }
+
+    private String asString(Object value) {
+        return value == null ? null : String.valueOf(value);
+    }
+
+    private List<?> asList(Object value) {
+        if (value instanceof JSONArray) {
+            return (JSONArray) value;
+        }
+        if (value instanceof List) {
+            return (List<?>) value;
+        }
+        return null;
+    }
+
+    private int resultSize(Object resultObj) {
+        if (resultObj instanceof JSONArray) {
+            return ((JSONArray) resultObj).size();
+        }
+        if (resultObj instanceof List) {
+            return ((List<?>) resultObj).size();
+        }
+        if (resultObj != null) {
+            log.warn("Unexpected Prometheus data.result type: {}", resultObj.getClass().getName());
+        }
+        return 0;
+    }
+
+    private Object resultElementAt(Object resultObj, int index) {
+        if (resultObj instanceof JSONArray) {
+            return ((JSONArray) resultObj).get(index);
+        }
+        if (resultObj instanceof List) {
+            return ((List<?>) resultObj).get(index);
+        }
+        return null;
     }
 
     /**

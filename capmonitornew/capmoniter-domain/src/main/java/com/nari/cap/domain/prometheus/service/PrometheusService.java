@@ -882,6 +882,48 @@ public class PrometheusService {
     }
 
     /**
+     * 判断 Prometheus 查询结果是否有效（状态成功且含数据）
+     */
+    private boolean isValidQueryResult(PrometheusResultVO vo) {
+        return vo != null
+                && DashboardConstant.SUCCESS.equals(vo.getStatus())
+                && vo.getResult() != null
+                && !vo.getResult().isEmpty();
+    }
+
+    /**
+     * 即时查询并转换：优先 Prometheus，无数据时回退 VictoriaMetrics
+     */
+    private PrometheusResultVO executeInstantQueryAndTransform(PromMetricLibEntity entity,
+                                                                 String time,
+                                                                 Map<String, String> variables) {
+        String region = entity.getRegion();
+        PrometheusResultVO result = queryAndTransformEntity(entity, time, region, variables, false);
+        if (isValidQueryResult(result)) {
+            return result;
+        }
+        result = queryAndTransformEntity(entity, time, region, variables, false);
+        return isValidQueryResult(result) ? result : null;
+    }
+
+    /**
+     * 区间查询并转换：优先 Prometheus，无数据时回退 VictoriaMetrics
+     */
+    private PrometheusResultVO executeRangeQueryAndTransform(PromMetricLibEntity entity,
+                                                              String start, String end, String step,
+                                                              Map<String, String> variables) {
+        String region = entity.getRegion();
+        PrometheusResultVO result = rangeQueryAndTransformEntity(
+                entity, region, start, end, step, variables, false);
+        if (isValidQueryResult(result)) {
+            return result;
+        }
+        result = rangeQueryAndTransformEntity(
+                entity, region, start, end, step, variables, true);
+        return isValidQueryResult(result) ? result : null;
+    }
+
+    /**
      * 批量即时查询并转换（公共批量逻辑）
      * <p>
      * 查询该区域所有启用指标，逐个执行即时查询+转换，
@@ -1032,25 +1074,17 @@ public class PrometheusService {
         if (entities.isEmpty()) {
             return Collections.emptyMap();
         }
-        // Step 2: 多线程并发查询 VictoriaMetrics
+        // Step 2: 多线程并发查询（Prometheus 优先，VM 回退）
         List<CompletableFuture<MetricQueryTaskResult>> futureList = new ArrayList<>();
         for (PromMetricLibEntity entity : entities) {
-            futureList.add(asyncQueryVictoriaMetricsAndTransform(entity, time, entity.getVariables()));
+            futureList.add(asyncInstantQueryAndTransform(entity, time, entity.getVariables()));
         }
 
         // Step 3: 等待全部完成，过滤成功结果
-        List<MetricQueryTaskResult> taskResults = CompletableFuture
-                .allOf(futureList.toArray(new CompletableFuture[0]))
-                .thenApply(v -> futureList.stream()
-                        .map(CompletableFuture::join)
-                        .filter(Objects::nonNull)
-                        .filter(r -> r.success && r.transformedVO != null
-                                && r.transformedVO.getResult() != null)
-                        .collect(Collectors.toList()))
-                .join();
+        List<MetricQueryTaskResult> taskResults = joinSuccessfulTaskResults(futureList);
 
         if (taskResults.isEmpty()) {
-            log.warn("All VM queries returned no data, region={}", region);
+            log.warn("All metric queries returned no data, region={}", region);
             return Collections.emptyMap();
         }
 
@@ -1070,71 +1104,24 @@ public class PrometheusService {
             return Collections.emptyList();
         }
 
-        // Step 2: 多线程并发查询 VictoriaMetrics
+        // Step 2: 多线程并发查询（Prometheus 优先，VM 回退）
         List<CompletableFuture<MetricQueryTaskResult>> futureList = new ArrayList<>();
         for (PromMetricLibEntity entity : entities) {
-            futureList.add(asyncQueryVictoriaMetricsAndTransform(entity, time, entity.getVariables()));
+            futureList.add(asyncInstantQueryAndTransform(entity, time, entity.getVariables()));
         }
 
         // Step 3: 等待全部完成，过滤成功结果
-        List<MetricQueryTaskResult> taskResults = CompletableFuture
-                .allOf(futureList.toArray(new CompletableFuture[0]))
-                .thenApply(v -> futureList.stream()
-                        .map(CompletableFuture::join)
-                        .filter(Objects::nonNull)
-                        .filter(r -> r.success && r.transformedVO != null
-                                && r.transformedVO.getResult() != null)
-                        .collect(Collectors.toList()))
-                .join();
+        List<MetricQueryTaskResult> taskResults = joinSuccessfulTaskResults(futureList);
 
-        if (taskResults.isEmpty()) {
-            log.warn("All VM queries returned no data, region={}", region);
+            if (taskResults.isEmpty()) {
+            log.warn("All metric queries returned no data, region={}", region);
             return Collections.emptyList();
         }
 
         // Step 4: 按省份分组，同一省份下同一指标的多条数据求和
         Map<String, List<ProvinceMetricDataVO>> provinceToMetrics = new LinkedHashMap<>();
-
         for (MetricQueryTaskResult taskResult : taskResults) {
-            PromMetricLibEntity entity = taskResult.entity;
-
-            // 按省份维度累加
-            Map<String, Double> provinceSums = new LinkedHashMap<>();
-            Map<String, Long> provinceTimestamps = new LinkedHashMap<>();
-            for (Map<String, Object> resultItem : taskResult.transformedVO.getResult()) {
-                @SuppressWarnings("unchecked")
-                Map<String, Object> metric = (Map<String, Object>) resultItem.get("metric");
-                if (metric == null) {
-                    continue;
-                }
-                String provinceCode = extractProvinceCode(metric, entity.getLabelNameMap());
-                if (provinceCode == null || provinceCode.isEmpty()) {
-                    log.debug("No province label found, metricName={}, labels={}",
-                            entity.getMetricName(), metric);
-                    continue;
-                }
-                double[] values = (double[]) resultItem.get("values");
-                if (values != null && values.length > 0) {
-                    provinceSums.merge(provinceCode, values[0], Double::sum);
-                }
-                long[] timestamps = (long[]) resultItem.get("timestamps");
-                if (timestamps != null && timestamps.length > 0) {
-                    provinceTimestamps.merge(provinceCode, timestamps[0], Math::max);
-                }
-            }
-
-            for (Map.Entry<String, Double> entry : provinceSums.entrySet()) {
-                String provinceCode = entry.getKey();
-                ProvinceMetricDataVO dataVO = ProvinceMetricDataVO.builder()
-                        .hqMetricCode(entity.getHqMetricCode())
-                        .metricChnName(entity.getMetricChnName())
-                        .unit(entity.getUnit())
-                        .value(entry.getValue())
-                        .timestamp(provinceTimestamps.getOrDefault(provinceCode, 0L))
-                        .labels(new LinkedHashMap<>())
-                        .build();
-                provinceToMetrics.computeIfAbsent(provinceCode, k -> new ArrayList<>()).add(dataVO);
-            }
+            aggregateInstantResultsByProvince(taskResult, region, provinceToMetrics);
         }
 
         // Step 5: 批量解析省份名称（sum 模式使用 region 编码，由 prom_region 表映射中文名）
@@ -1153,7 +1140,7 @@ public class PrometheusService {
     }
 
     /**
-     * 根据多个指标名区间查询 VictoriaMetrics 并按省份聚合返回
+     * 根据多个指标名区间查询 Prometheus/VM 并按省份聚合返回
      * <p>
      * 与 {@link #queryMetricsByProvinceGrouped} 逻辑类似，区别在于使用区间查询（range query），
      * 返回每个省份-指标组合的完整时间序列数据（values + timestamps 数组），而非单个采样点。
@@ -1161,7 +1148,7 @@ public class PrometheusService {
      * 完整流程：
      * <ol>
      *   <li>遍历 metricNames，从 prom_metric_lib 表匹配每个指标的 PromQL 配置</li>
-     *   <li>使用 CompletableFuture 多线程并发区间查询 VictoriaMetrics</li>
+     *   <li>使用 CompletableFuture 多线程并发区间查询（Prometheus 优先，VM 回退）</li>
      *   <li>等待所有任务完成，过滤失败任务</li>
      *   <li>遍历每个指标的结果行，按省份标签分组聚合</li>
      *   <li>通过 prom_region 表将 provinceCode 解析为 provinceName</li>
@@ -1189,63 +1176,24 @@ public class PrometheusService {
             return Collections.emptyList();
         }
 
-        // Step 2: 多线程并发区间查询 VictoriaMetrics
+        // Step 2: 多线程并发区间查询（Prometheus 优先，VM 回退）
         List<CompletableFuture<MetricQueryTaskResult>> futureList = new ArrayList<>();
         for (PromMetricLibEntity entity : entities) {
-            futureList.add(asyncRangeQueryVictoriaMetricsAndTransform(entity, start, end, step));
+            futureList.add(asyncRangeQueryAndTransform(entity, start, end, step));
         }
 
         // Step 3: 等待全部完成，过滤成功结果
-        List<MetricQueryTaskResult> taskResults = CompletableFuture
-                .allOf(futureList.toArray(new CompletableFuture[0]))
-                .thenApply(v -> futureList.stream()
-                        .map(CompletableFuture::join)
-                        .filter(Objects::nonNull)
-                        .filter(r -> r.success && r.transformedVO != null
-                                && r.transformedVO.getResult() != null)
-                        .collect(Collectors.toList()))
-                .join();
+        List<MetricQueryTaskResult> taskResults = joinSuccessfulTaskResults(futureList);
 
         if (taskResults.isEmpty()) {
-            log.warn("All VM range queries returned no data, region={}", region);
+            log.warn("All metric range queries returned no data, region={}", region);
             return Collections.emptyList();
         }
 
         // Step 4: 按省份分组聚合（保留完整 values/timestamps 数组）
         Map<String, List<ProvinceMetricRangeDataVO>> provinceToMetrics = new LinkedHashMap<>();
         for (MetricQueryTaskResult taskResult : taskResults) {
-            for (Map<String, Object> resultItem : taskResult.transformedVO.getResult()) {
-                @SuppressWarnings("unchecked")
-                Map<String, Object> metric = (Map<String, Object>) resultItem.get("metric");
-                if (metric == null) {
-                    continue;
-                }
-
-                String provinceCode = extractProvinceCode(metric, taskResult.entity.getLabelNameMap());
-                if (provinceCode == null || provinceCode.isEmpty()) {
-                    continue;
-                }
-
-                // 保留完整的 values/timestamps 数组（区间查询有多个采样点）
-                double[] values = (double[]) resultItem.get("values");
-                long[] timestamps = (long[]) resultItem.get("timestamps");
-
-                String provinceLabelKey = getProvinceLabelKey(taskResult.entity.getLabelNameMap());
-                Map<String, Object> labelMap = new LinkedHashMap<>(metric);
-                labelMap.remove("__name__");
-                labelMap.remove(provinceLabelKey);
-
-                ProvinceMetricRangeDataVO dataVO = ProvinceMetricRangeDataVO.builder()
-                        .hqMetricCode(taskResult.entity.getHqMetricCode())
-                        .metricChnName(taskResult.entity.getMetricChnName())
-                        .unit(taskResult.entity.getUnit())
-                        .values(values != null ? values : new double[0])
-                        .timestamps(timestamps != null ? timestamps : new long[0])
-                        .labels(labelMap)
-                        .build();
-
-                provinceToMetrics.computeIfAbsent(provinceCode, k -> new ArrayList<>()).add(dataVO);
-            }
+            aggregateRangeResultsByProvince(taskResult, region, provinceToMetrics);
         }
 
         // Step 5: 批量解析省份名称
@@ -1264,51 +1212,40 @@ public class PrometheusService {
     }
 
     /**
-     * 异步区间查询 VictoriaMetrics 并执行指标名/标签名替换
-     * <p>
-     * 复用现有方法：
-     * <ul>
-     *   <li>{@link #resolvePromqlVariables} — 替换 PromQL 中的 $变量 占位符</li>
-     *   <li>{@link IPrometheusRepository#queryRangeVictoriaMetrics} — 区间查询 VictoriaMetrics</li>
-     *   <li>{@link #transformResult} — 替换 __name__ → hqMetricCode、标签key → 中文名</li>
-     * </ul>
-     *
-     * @param entity 指标配置实体
-     * @param start  开始时间戳（秒）
-     * @param end    结束时间戳（秒）
-     * @param step   步长
-     * @return 异步任务结果
+     * 等待并发查询任务完成并返回成功结果
      */
-    private CompletableFuture<MetricQueryTaskResult> asyncRangeQueryVictoriaMetricsAndTransform(
+    private List<MetricQueryTaskResult> joinSuccessfulTaskResults(
+            List<CompletableFuture<MetricQueryTaskResult>> futureList) {
+        return CompletableFuture
+                .allOf(futureList.toArray(new CompletableFuture[0]))
+                .thenApply(v -> futureList.stream()
+                        .map(CompletableFuture::join)
+                        .filter(Objects::nonNull)
+                        .filter(r -> r.success && r.transformedVO != null
+                                && r.transformedVO.getResult() != null)
+                        .collect(Collectors.toList()))
+                .join();
+    }
+
+    /**
+     * 异步区间查询并转换（Prometheus 优先，VM 回退）
+     *
+     * @see #executeRangeQueryAndTransform
+     */
+    private CompletableFuture<MetricQueryTaskResult> asyncRangeQueryAndTransform(
             PromMetricLibEntity entity, String start, String end, String step) {
         return CompletableFuture.supplyAsync(() -> {
             try {
-                // 1. 替换PromQL变量
-                String resolvedPromql = resolvePromqlVariables(entity.getPromql(), entity.getVariables());
-
-                // 2. 区间查询 VictoriaMetrics
-                PrometheusRangeQueryVO rangeQueryVO = PrometheusRangeQueryVO.builder()
-                        .query(resolvedPromql)
-                        .start(start)
-                        .end(end)
-                        .step(step)
-                        .build();
-                PrometheusResultVO resultVO = prometheusRepository.queryRangeVictoriaMetrics(rangeQueryVO);
-
-                if (resultVO == null || !DashboardConstant.SUCCESS.equals(resultVO.getStatus())
-                        || resultVO.getResult() == null || resultVO.getResult().isEmpty()) {
-                    log.warn("VM range query returned no data, metricName={}, region={}",
+                PrometheusResultVO transformed = executeRangeQueryAndTransform(
+                        entity, start, end, step, entity.getVariables());
+                if (transformed == null) {
+                    log.warn("Range query returned no data, metricName={}, region={}",
                             entity.getMetricName(), entity.getRegion());
                     return new MetricQueryTaskResult(entity, null, false);
                 }
-
-                // 3. 指标名/标签名替换 + value格式转换
-                PrometheusResultVO transformed = transformResult(
-                        resultVO, entity.getHqMetricCode(), entity.getLabelNameMap());
                 return new MetricQueryTaskResult(entity, transformed, true);
-
             } catch (Exception e) {
-                log.error("Async VM range query failed, metricName={}, region={}",
+                log.error("Async range query failed, metricName={}, region={}",
                         entity.getMetricName(), entity.getRegion(), e);
                 return new MetricQueryTaskResult(entity, null, false);
             }
@@ -1316,50 +1253,23 @@ public class PrometheusService {
     }
 
     /**
-     * 异步查询 VictoriaMetrics 并执行指标名/标签名替换
-     * <p>
-     * 复用现有方法：
-     * <ul>
-     *   <li>{@link #resolvePromqlVariables} — 替换 PromQL 中的 $变量 占位符</li>
-     *   <li>{@link IPrometheusRepository#queryVictoriaMetrics} — 查询 VictoriaMetrics</li>
-     *   <li>{@link #transformResult} — 替换 __name__ → hqMetricCode、标签key → 中文名</li>
-     * </ul>
+     * 异步即时查询并转换（Prometheus 优先，VM 回退）
      *
-     * @param entity    指标配置实体
-     * @param time      查询时间戳（可选）
-     * @param variables PromQL变量映射（可选）
-     * @return 异步任务结果
+     * @see #executeInstantQueryAndTransform
      */
-    private CompletableFuture<MetricQueryTaskResult> asyncQueryVictoriaMetricsAndTransform(
+    private CompletableFuture<MetricQueryTaskResult> asyncInstantQueryAndTransform(
             PromMetricLibEntity entity, String time, Map<String, String> variables) {
         return CompletableFuture.supplyAsync(() -> {
             try {
-                // 1. 替换PromQL变量
-                String resolvedPromql = resolvePromqlVariables(entity.getPromql(), variables);
-                log.info("Resolved PromQL for provinceMetrics, metricName={}, original={}, resolved={}",
-                        entity.getMetricName(), entity.getPromql(), resolvedPromql);
-
-                // 2. 查询VictoriaMetrics
-                PrometheusQueryVO queryVO = PrometheusQueryVO.builder()
-                        .query(resolvedPromql)
-                        .time(time)
-                        .build();
-                PrometheusResultVO resultVO = prometheusRepository.queryVictoriaMetrics(queryVO);
-
-                if (resultVO == null || !DashboardConstant.SUCCESS.equals(resultVO.getStatus())
-                        || resultVO.getResult() == null || resultVO.getResult().isEmpty()) {
-                    log.warn("VictoriaMetrics query returned no data, metricName={}, region={}",
+                PrometheusResultVO transformed = executeInstantQueryAndTransform(entity, time, variables);
+                if (transformed == null) {
+                    log.warn("Instant query returned no data, metricName={}, region={}",
                             entity.getMetricName(), entity.getRegion());
                     return new MetricQueryTaskResult(entity, null, false);
                 }
-
-                // 3. 指标名/标签名替换 + value格式转换
-                PrometheusResultVO transformed = transformResult(
-                        resultVO, entity.getHqMetricCode(), entity.getLabelNameMap());
                 return new MetricQueryTaskResult(entity, transformed, true);
-
             } catch (Exception e) {
-                log.error("Async VM query failed, metricName={}, region={}",
+                log.error("Async instant query failed, metricName={}, region={}",
                         entity.getMetricName(), entity.getRegion(), e);
                 return new MetricQueryTaskResult(entity, null, false);
             }
@@ -1417,27 +1327,141 @@ public class PrometheusService {
     }
 
     /**
+     * 即时查询结果按省份聚合（同一省份同一指标多条时求和）
+     */
+    private void aggregateInstantResultsByProvince(MetricQueryTaskResult taskResult, String queryRegion,
+                                                   Map<String, List<ProvinceMetricDataVO>> provinceToMetrics) {
+        PromMetricLibEntity entity = taskResult.entity;
+        Map<String, Double> provinceSums = new LinkedHashMap<>();
+        Map<String, Long> provinceTimestamps = new LinkedHashMap<>();
+
+        for (Map<String, Object> resultItem : taskResult.transformedVO.getResult()) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> metric = (Map<String, Object>) resultItem.get("metric");
+            String provinceCode = resolveProvinceGroupKey(metric, entity, queryRegion);
+            if (provinceCode == null) {
+                log.debug("Skip result item without province group key, metricName={}, labels={}",
+                        entity.getMetricName(), metric);
+                continue;
+            }
+            double[] values = (double[]) resultItem.get("values");
+            if (values != null && values.length > 0) {
+                provinceSums.merge(provinceCode, values[0], Double::sum);
+            }
+            long[] timestamps = (long[]) resultItem.get("timestamps");
+            if (timestamps != null && timestamps.length > 0) {
+                provinceTimestamps.merge(provinceCode, timestamps[0], Math::max);
+            }
+        }
+
+        for (Map.Entry<String, Double> entry : provinceSums.entrySet()) {
+            String provinceCode = entry.getKey();
+            ProvinceMetricDataVO dataVO = ProvinceMetricDataVO.builder()
+                    .hqMetricCode(entity.getHqMetricCode())
+                    .metricChnName(entity.getMetricChnName())
+                    .unit(entity.getUnit())
+                    .value(entry.getValue())
+                    .timestamp(provinceTimestamps.getOrDefault(provinceCode, 0L))
+                    .labels(new LinkedHashMap<>())
+                    .build();
+            provinceToMetrics.computeIfAbsent(provinceCode, k -> new ArrayList<>()).add(dataVO);
+        }
+    }
+
+    /**
+     * 区间查询结果按省份聚合（保留完整时序）
+     */
+    private void aggregateRangeResultsByProvince(MetricQueryTaskResult taskResult, String queryRegion,
+                                                 Map<String, List<ProvinceMetricRangeDataVO>> provinceToMetrics) {
+        PromMetricLibEntity entity = taskResult.entity;
+        for (Map<String, Object> resultItem : taskResult.transformedVO.getResult()) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> metric = (Map<String, Object>) resultItem.get("metric");
+            String provinceCode = resolveProvinceGroupKey(metric, entity, queryRegion);
+            if (provinceCode == null) {
+                continue;
+            }
+
+            double[] values = (double[]) resultItem.get("values");
+            long[] timestamps = (long[]) resultItem.get("timestamps");
+
+            String provinceLabelKey = getProvinceLabelKey(entity.getLabelNameMap());
+            Map<String, Object> labelMap = metric != null ? new LinkedHashMap<>(metric) : new LinkedHashMap<>();
+            labelMap.remove("__name__");
+            labelMap.remove(provinceLabelKey);
+
+            ProvinceMetricRangeDataVO dataVO = ProvinceMetricRangeDataVO.builder()
+                    .hqMetricCode(entity.getHqMetricCode())
+                    .metricChnName(entity.getMetricChnName())
+                    .unit(entity.getUnit())
+                    .values(values != null ? values : new double[0])
+                    .timestamps(timestamps != null ? timestamps : new long[0])
+                    .labels(labelMap)
+                    .build();
+            provinceToMetrics.computeIfAbsent(provinceCode, k -> new ArrayList<>()).add(dataVO);
+        }
+    }
+
+    /**
+     * 解析省份分组键：优先从 metric 标签提取，全网指标回退为 {@link DashboardConstant#ALL_PROVINCE}。
+     */
+    private String resolveProvinceGroupKey(Map<String, Object> metric, PromMetricLibEntity entity, String queryRegion) {
+        String provinceCode = extractProvinceCode(metric, entity.getLabelNameMap());
+        if (provinceCode != null && !provinceCode.isEmpty()) {
+            return provinceCode;
+        }
+        if (isNetworkWideScope(entity, queryRegion)) {
+            return DashboardConstant.ALL_PROVINCE;
+        }
+        return null;
+    }
+
+    private boolean isNetworkWideScope(PromMetricLibEntity entity, String queryRegion) {
+        if (entity != null && isAllRegionCode(entity.getRegion())) {
+            return true;
+        }
+        return isAllRegionCode(queryRegion);
+    }
+
+    private boolean isAllRegionCode(String region) {
+        return region != null
+                && ("all".equalsIgnoreCase(region) || DashboardConstant.ALL_PROVINCE.equals(region));
+    }
+
+    /**
      * 从metric标签集中提取省份编码
      * <p>
-     * 优先检查 labelNameMap 中是否把 "province" 映射到了中文显示名（如 "省份"），
-     * 有映射则用映射后的 key 取值，否则直接用原始 key "province"。
+     * 依次尝试 province / provinceCode / region 标签（含 labelNameMap 映射后的 key）。
      *
      * @param metric       转换后的metric标签集
      * @param labelNameMap 标签名称映射表
      * @return 省份编码，未找到时返回null
      */
     private String extractProvinceCode(Map<String, Object> metric, Map<String, String> labelNameMap) {
-        // 优先用映射后的key
-        if (labelNameMap != null) {
-            String renamedKey = labelNameMap.get("province");
-            if (renamedKey != null && metric.containsKey(renamedKey)) {
-                Object code = metric.get(renamedKey);
-                return code != null ? String.valueOf(code) : null;
+        if (metric == null || metric.isEmpty()) {
+            return null;
+        }
+        for (String logicalKey : PROVINCE_LABEL_KEYS) {
+            String value = extractLabelValue(metric, labelNameMap, logicalKey);
+            if (value != null && !value.isEmpty()) {
+                return value;
             }
         }
-        // 回退到原始key
-        Object code = metric.get("province");
-        return code != null ? String.valueOf(code) : null;
+        return null;
+    }
+
+    private static final String[] PROVINCE_LABEL_KEYS = {"province", "provinceCode", "region"};
+
+    private String extractLabelValue(Map<String, Object> metric, Map<String, String> labelNameMap, String logicalKey) {
+        if (labelNameMap != null) {
+            String renamedKey = labelNameMap.get(logicalKey);
+            if (renamedKey != null && metric.containsKey(renamedKey)) {
+                Object value = metric.get(renamedKey);
+                return value != null ? String.valueOf(value) : null;
+            }
+        }
+        Object value = metric.get(logicalKey);
+        return value != null ? String.valueOf(value) : null;
     }
 
     /**
