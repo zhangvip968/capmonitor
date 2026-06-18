@@ -2,10 +2,7 @@ spring:
   application:
     name: capmoniter-app
   profiles:
-    active: ${SPRING_PROFILES_ACTIVE:@profileActive@}
-  config:
-    import:
-      - nacos:
+    active: dev
   cloud:
     nacos:
       server-addr: 10.10.22.20:8848
