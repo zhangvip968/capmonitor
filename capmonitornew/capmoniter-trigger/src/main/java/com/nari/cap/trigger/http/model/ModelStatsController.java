@@ -12,7 +12,7 @@ import java.time.LocalDate;
 import java.util.List;
 
 @RestController
-@RequestMapping("/api/model-stats")
+@RequestMapping("/cap/api/model-stats")
 @Tag(name = "模型运行", description = "模型运营数据统计接口")
 @RequiredArgsConstructor
 public class ModelStatsController {

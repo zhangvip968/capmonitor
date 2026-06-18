@@ -17,7 +17,7 @@ import javax.annotation.Resource;
 import java.util.List;
 
 @RestController
-@RequestMapping("/api/v1/capacity")
+@RequestMapping("/cap/api/v1/capacity")
 public class ComputingPowerCapacityController {
 
 

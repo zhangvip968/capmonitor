@@ -30,7 +30,7 @@ import java.util.List;
  * @see com.nari.cap.domain.operationCenter.service.DashboardService
  */
 @RestController
-@RequestMapping("/api/v1/dashboard")
+@RequestMapping("/cap/api/v1/dashboard")
 @Slf4j
 public class DashboardController {
 

@@ -34,7 +34,7 @@ import java.util.Map;
  */
 @Tag(name = "Prometheus指标查询与推送", description = "Prometheus/VictoriaMetrics 指标即时查询、区间查询、指标名/标签名替换、数据推送等接口")
 @RestController
-@RequestMapping("/api/v1/prometheus")
+@RequestMapping("/cap/api/v1/prometheus")
 @Slf4j
 public class PrometheusController {
 

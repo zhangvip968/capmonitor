@@ -17,7 +17,7 @@ import javax.annotation.Resource;
 import java.util.List;
 
 @RestController
-@RequestMapping("/api/v1/region")
+@RequestMapping("/cap/api/v1/region")
 public class PromRegionController {
 
     @Resource
