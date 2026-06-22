@@ -1164,11 +1164,12 @@ public class PrometheusService {
      * @param start       开始时间戳（秒）
      * @param end         结束时间戳（秒）
      * @param step        步长，如 "1h"、"5m"
+     * @param dataSourceCode        数据来源
      * @return 按省份分组的区间指标数据列表
      */
     public List<ProvinceRangeMetricsResultVO> queryRangeMetricsByProvinceGrouped(
             List<ProvinceMetricsQueryVO> queryVOList, String region,
-            String start, String end, String step) {
+            String start, String end, String step, String dataSourceCode) {
 
         if (queryVOList == null || queryVOList.isEmpty()) {
             return Collections.emptyList();
@@ -1183,6 +1184,10 @@ public class PrometheusService {
         // Step 2: 多线程并发区间查询（Prometheus 优先，VM 回退）
         List<CompletableFuture<MetricQueryTaskResult>> futureList = new ArrayList<>();
         for (PromMetricLibEntity entity : entities) {
+            Map<String, String> variables = entity.getVariables();
+            if (variables != null && !variables.isEmpty()) {
+                variables.put("sourcePrometheus", dataSourceCode);
+            }
             futureList.add(asyncRangeQueryAndTransform(entity, start, end, step));
         }
 
