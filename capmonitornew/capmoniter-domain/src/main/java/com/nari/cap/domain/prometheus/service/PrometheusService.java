@@ -1,6 +1,9 @@
 package com.nari.cap.domain.prometheus.service;
 
 import com.alibaba.fastjson.JSON;
+import com.baomidou.mybatisplus.core.conditions.Wrapper;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.nari.cap.domain.metric.model.entity.PromMetricLib;
 import com.nari.cap.domain.metric.model.entity.PromRegion;
 import com.nari.cap.domain.metric.service.PromMetricLibService;
@@ -1936,4 +1939,13 @@ public class PrometheusService {
         return result;
     }
 
+    public PromMetricLib getPromMetricLib(String metricChnName) {
+
+        LambdaQueryWrapper<PromMetricLib> queryWrapper = new LambdaQueryWrapper<PromMetricLib>()
+                .eq(PromMetricLib::getMetricChnName, metricChnName.trim())
+                .eq(PromMetricLib::getStatus, DashboardConstant.ENABLE)
+                .last("LIMIT 1");
+        // false：多条时不抛异常，配合 LIMIT 1 取一条
+        return promMetricLibService.getOne(queryWrapper, false);
+    }
 }

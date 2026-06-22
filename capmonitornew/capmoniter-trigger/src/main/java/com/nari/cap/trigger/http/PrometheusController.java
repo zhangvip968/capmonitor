@@ -1,6 +1,7 @@
 package com.nari.cap.trigger.http;
 
 import com.nari.cap.domain.job.service.MetricsCollectService;
+import com.nari.cap.domain.metric.model.entity.PromMetricLib;
 import com.nari.cap.domain.prometheus.model.valobj.*;
 import com.nari.cap.domain.prometheus.service.PrometheusService;
 import com.nari.cap.types.common.Response;
@@ -500,4 +501,11 @@ public class PrometheusController {
                 request.getMetricNames(), request.getRegion(), start, end,"60");
         return Response.success(result);
     }
+
+    @PostMapping("/getPromMetricLibByName")
+    public PromMetricLib getPromMetricLibByName(@RequestBody String metricChnName){
+
+        return prometheusService.getPromMetricLib(metricChnName);
+    }
+
 }

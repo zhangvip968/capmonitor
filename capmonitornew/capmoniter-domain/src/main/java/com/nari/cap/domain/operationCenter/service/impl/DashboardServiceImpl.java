@@ -467,7 +467,7 @@ public class DashboardServiceImpl implements DashboardService {
             } else {
                 // 即时查询：按省份聚合，构建5指标 metrics map
                 List<ProvinceMetricResultVO> provinceResults = prometheusService.queryMetricsByProvinceGrouped(
-                        queryVOList, DEFAULT_METRIC_REGION, null,null);
+                        queryVOList, DEFAULT_METRIC_REGION, null,null,null, null, null);
                 if (provinceResults != null) {
                     for (ProvinceMetricResultVO pr : provinceResults) {
                         // 构建 metricName → 采样值 映射
