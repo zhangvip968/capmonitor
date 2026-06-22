@@ -324,7 +324,7 @@ public class PrometheusController {
         long nowSec = System.currentTimeMillis() / 1000;
         long currStartSec;  // 当前窗口起始时间戳
         long currEndSec = nowSec; // 当前窗口结束=当前时间
-        long currWindowDay;      // 当前窗口总天数（d，对应模板$range）
+        long currWindowDay;      // 当前窗口总天数
 
         switch (rangeType) {
             case "7d":
@@ -340,12 +340,24 @@ public class PrometheusController {
                 currStartSec = nowSec - currWindowDay * SEC_PER_DAY;
                 break;
             case "custom":
-                // 自定义时间段：读取前端传入起止时间戳
-                if (StringUtils.isBlank(request.getStart()) || StringUtils.isBlank(request.getEnd())) {
+                // 自定义时间段参数校验
+                String startStr = request.getStart();
+                String endStr = request.getEnd();
+                if (StringUtils.isBlank(startStr) || StringUtils.isBlank(endStr)) {
                     return Response.fail("自定义时间范围时 start 和 end 不能为空");
                 }
-                long customStart = Long.parseLong(request.getStart());
-                long customEnd = Long.parseLong(request.getEnd());
+                long customStart;
+                long customEnd;
+                try {
+                    customStart = Long.parseLong(startStr);
+                    customEnd = Long.parseLong(endStr);
+                } catch (NumberFormatException e) {
+                    return Response.fail("自定义时间戳必须为数字");
+                }
+                // 时间合法性校验
+                if (customEnd <= customStart || customStart < 0) {
+                    return Response.fail("结束时间不能早于等于开始时间，时间戳不能为负数");
+                }
                 currStartSec = customStart;
                 currEndSec = customEnd;
                 // 计算自定义窗口总天数（向上取整）
@@ -356,17 +368,19 @@ public class PrometheusController {
                 return Response.fail("不支持的 rangeType: " + rangeType + "，支持 7d/1m/6m/custom");
         }
 
-        // 2. 环比上期窗口时间戳（整体向前偏移7天）
-        long preStartSec = currStartSec - COMPARE_OFFSET_SEC;
-        long preEndSec = currEndSec - COMPARE_OFFSET_SEC;
+        // ===================== 核心优化：环比偏移 = 当前窗口自身时长 =====================
+        // 偏移总秒数 = 当前窗口天数 * 一天秒数
+        long compareOffsetSec = currWindowDay * SEC_PER_DAY;
+        // 上期窗口整体向前偏移一个完整窗口
+        long preStartSec = currStartSec - compareOffsetSec;
+        long preEndSec = currEndSec - compareOffsetSec;
 
-        // 3. 模板天单位参数（按需求定义）
-        // range：当前业务窗口天数 d
+        // 2. 模板天单位参数
         String range = currWindowDay + "d";
-        // rangeStart：子查询总读取天数 = 当前窗口 + 7天（覆盖上期+当前）
-        String rangeStart = (currWindowDay + COMPARE_OFFSET_DAY) + "d";
-        // rangeEnd：环比偏移基准天数固定7d
-        String rangeEnd = COMPARE_OFFSET_DAY + "d";
+        // rangeStart：子查询读取天数 = 当前窗口 + 一个偏移窗口时长
+        String rangeStart =  currWindowDay + "d";
+        // rangeEnd：环比偏移基准天数 = 当前窗口天数
+        String rangeEnd = (currWindowDay + currWindowDay) + "d";
         // 4. 时间戳字符串参数（供PromQL time()过滤使用）
         String currTsStart = String.valueOf(currStartSec);
         String currTsEnd = String.valueOf(currEndSec);
