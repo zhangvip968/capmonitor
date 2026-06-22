@@ -9,21 +9,15 @@ import com.nari.cap.domain.prometheus.adapter.repository.IPromMetricLibRepositor
 import com.nari.cap.domain.prometheus.adapter.repository.IPrometheusRepository;
 import com.nari.cap.domain.prometheus.adapter.repository.IVictoriaMetricsRepository;
 import com.nari.cap.domain.prometheus.model.entity.PromMetricLibEntity;
-import com.nari.cap.domain.prometheus.model.valobj.MetricsResultVO;
-import com.nari.cap.domain.prometheus.model.valobj.PrometheusQueryVO;
-import com.nari.cap.domain.prometheus.model.valobj.PrometheusRangeQueryVO;
-import com.nari.cap.domain.prometheus.model.valobj.PrometheusResultVO;
-import com.nari.cap.domain.prometheus.model.valobj.ProvinceMetricDataVO;
-import com.nari.cap.domain.prometheus.model.valobj.ProvinceMetricRangeDataVO;
-import com.nari.cap.domain.prometheus.model.valobj.ProvinceMetricResultVO;
-import com.nari.cap.domain.prometheus.model.valobj.ProvinceMetricsQueryVO;
-import com.nari.cap.domain.prometheus.model.valobj.ProvinceRangeMetricsResultVO;
+import com.nari.cap.domain.prometheus.model.valobj.*;
 import com.nari.cap.types.common.DashboardConstant;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
 import javax.annotation.Resource;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
@@ -1599,12 +1593,25 @@ public class PrometheusService {
      * @return 解析后的double值
      */
     private double parseDoubleValue(Object value) {
-        if (value instanceof Number) {
-            return ((Number) value).doubleValue();
+        // 1. 空值直接返回默认0.0
+        if (value == null) {
+            return 0.0;
         }
+        // 2. 数字类型分支（Java8 传统强转写法）
+        if (value instanceof Number) {
+            Number numberVal = (Number) value;
+            double num = numberVal.doubleValue();
+            // 过滤NaN、正负无穷，统一返回0
+            return Double.isFinite(num) ? num : 0.0;
+        }
+        // 3. 字符串统一解析，先去除首尾空格
+        String str = String.valueOf(value).trim();
         try {
-            return Double.parseDouble(String.valueOf(value));
+            double parseNum = Double.parseDouble(str);
+            // 只保留有限合法数字，NaN/Infinity归0
+            return Double.isFinite(parseNum) ? parseNum : 0.0;
         } catch (NumberFormatException e) {
+            // 非数字格式直接返回默认值
             return 0.0;
         }
     }
@@ -1628,4 +1635,287 @@ public class PrometheusService {
             return 0L;
         }
     }
+
+    /**
+     * 模型调用明细
+     * @param queryVOList
+     * @param region
+     * @return
+     */
+    public List<ModelInvocationDetailsVo> queryModelInvocationDetails(List<ProvinceMetricsQueryVO> queryVOList, String region,
+                                                                      String start, String end, String step) {
+
+        if (queryVOList == null || queryVOList.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        // Step 1: 批量查询DB并关联 variables
+        List<PromMetricLibEntity> entities = resolveMetricEntities(queryVOList, region);
+        if (entities.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        // Step 2: 多线程并发区间查询（Prometheus 优先，VM 回退）
+        List<CompletableFuture<MetricQueryTaskResult>> futureList = new ArrayList<>();
+        for (PromMetricLibEntity entity : entities) {
+            futureList.add(asyncInstantQueryAndTransform(entity,currentTime(),entity.getVariables()));
+        }
+
+        // Step 3: 等待全部完成，过滤成功结果
+        List<MetricQueryTaskResult> taskResults = joinSuccessfulTaskResults(futureList);
+        Set<String> modelNames = extractModelNames(taskResults);
+        if (modelNames.isEmpty()) {
+            return Collections.emptyList();
+        }
+        // 保留 variables，供 Step 5 复用
+        Map<String, String> variables = queryVOList.stream()
+                .map(ProvinceMetricsQueryVO::getVariables)
+                .filter(Objects::nonNull)
+                .findFirst()
+                .orElse(Collections.emptyMap());
+
+        // Step 5：重建指标查询列表（不要 clear 后不填）
+        List<ProvinceMetricsQueryVO> indicatorQueryList = buildModelIndicatorQueryList(variables);
+
+        // 传入 modelNames，在 buildIndicatorQuery 内合并
+        return buildIndicatorQuery(indicatorQueryList, region, modelNames, start, end, step);
+    }
+
+    /** 与 prom_metric_lib 中 metric_name 保持一致 */
+    private static final String METRIC_VRAM = "all_model_invocation_details_vram_capacity";
+    private static final String METRIC_INVOCATION = "all_model_invocation_detailes_total_invocation";
+    private static final String METRIC_TOKEN = "all_model_invocation_detailes_total_token";
+    // private static final String METRIC_INVOCATION_FAILED = "model_invocation_failed_by_model_name";
+
+    private List<ProvinceMetricsQueryVO> buildModelIndicatorQueryList(Map<String, String> variables) {
+        List<ProvinceMetricsQueryVO> list = new ArrayList<>();
+        for (String metricName : Arrays.asList(
+                METRIC_VRAM, METRIC_INVOCATION, METRIC_TOKEN)) {
+            ProvinceMetricsQueryVO vo = new ProvinceMetricsQueryVO();
+            vo.setMetricName(metricName);
+            vo.setVariables(variables);
+            list.add(vo);
+        }
+        return list;
+    }
+
+    private List<ModelInvocationDetailsVo> buildIndicatorQuery(
+            List<ProvinceMetricsQueryVO> queryVOList,
+            String region,
+            Set<String> modelNames, String start, String end, String step) {
+
+        List<PromMetricLibEntity> entities = resolveMetricEntities(queryVOList, region);
+        if (entities.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        List<CompletableFuture<MetricQueryTaskResult>> futureList = new ArrayList<>();
+        for (PromMetricLibEntity entity : entities) {
+            futureList.add(asyncRangeQueryAndTransform(entity, start, end, step));
+        }
+
+        List<MetricQueryTaskResult> taskResults = joinSuccessfulTaskResults(futureList);
+        return mergeModelInvocationDetails(modelNames, taskResults);
+    }
+
+    private List<ModelInvocationDetailsVo> mergeModelInvocationDetails(
+            Set<String> modelNames,
+            List<MetricQueryTaskResult> taskResults) {
+
+        Map<String, ModelInvocationDetailsVo> detailMap = new LinkedHashMap<>();
+        for (String modelName : modelNames) {
+            ModelInvocationDetailsVo vo = new ModelInvocationDetailsVo();
+            vo.setModelName(modelName);
+            vo.setVramCapacity("0");
+            vo.setTotalInvocations("0");
+            vo.setTotalTokens("0");
+            vo.setErrorRateOfInvocations("0");
+            detailMap.put(modelName, vo);
+        }
+
+        Map<String, Double> invocationMap = new HashMap<>();
+        Map<String, Double> failedMap = new HashMap<>();
+
+        for (MetricQueryTaskResult task : taskResults) {
+            String metricName = task.entity.getMetricName();
+            String modelNameLabelKey = resolveModelNameLabelKey(task.entity);
+
+            for (Map<String, Object> item : task.transformedVO.getResult()) {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> metric = (Map<String, Object>) item.get("metric");
+                if (metric == null) continue;
+
+                String modelName = toStringVal(metric.get(modelNameLabelKey));
+                if (modelName == null || modelName.isEmpty() || !detailMap.containsKey(modelName)) {
+                    continue;
+                }
+
+                double val = getTransformedInstantValue(item);
+                ModelInvocationDetailsVo vo = detailMap.get(modelName);
+
+                switch (metricName) {
+                    case METRIC_VRAM: // all_model_invocation_details_vram_capacity
+                        vo.setVramCapacity(formatDecimal(val, 1)); // GB
+                        break;
+                    case METRIC_INVOCATION:  // all_model_invocation_detailes_total_invocation
+                        invocationMap.put(modelName, val);
+                        vo.setTotalInvocations(formatDecimal(val / 1000.0, 0)); // 千次
+                        break;
+                    case METRIC_TOKEN:  // all_model_invocation_detailes_total_token
+                        vo.setTotalTokens(formatDecimal(val / 1_000_000_000.0, 1)); // Billion
+                        break;
+//                    case METRIC_INVOCATION_FAILED:
+//                        failedMap.put(modelName, val);
+//                        break;
+                    default:
+                        break;
+                }
+            }
+        }
+
+        // 失败率
+        for (Map.Entry<String, ModelInvocationDetailsVo> entry : detailMap.entrySet()) {
+            String modelName = entry.getKey();
+            double total = invocationMap.getOrDefault(modelName, 0D);
+            double failed = failedMap.getOrDefault(modelName, 0D);
+            if (total > 0) {
+                entry.getValue().setErrorRateOfInvocations(
+                        formatDecimal(failed / total * 100, 2));
+            }
+        }
+
+        return new ArrayList<>(detailMap.values());
+    }
+
+    /** label_name_map 可能把 model_name 映射成中文名，需兼容 */
+    private String resolveModelNameLabelKey(PromMetricLibEntity entity) {
+        Map<String, String> labelNameMap = entity.getLabelNameMap();
+        if (labelNameMap != null && labelNameMap.containsKey("model_name")) {
+            return labelNameMap.get("model_name");
+        }
+        return "model_name";
+    }
+
+    private double getTransformedInstantValue(Map<String, Object> item) {
+        double[] values = (double[]) item.get("values");
+        if (values != null && values.length > 0) {
+            return values[0];
+        }
+        Object valueObj = item.get("value");
+        if (valueObj != null) {
+            List<?> pair = asList(valueObj);
+            if (pair.size() >= 2) {
+                return parseDoubleValue(pair.get(1));
+            }
+        }
+        return 0D;
+    }
+
+    private String toStringVal(Object v) {
+        return v == null ? null : String.valueOf(v).trim();
+    }
+
+    private String formatDecimal(double val, int scale) {
+        return BigDecimal.valueOf(val).setScale(scale, RoundingMode.HALF_UP).toPlainString();
+    }
+
+    private String currentTime(){
+        long now = System.currentTimeMillis() / 1000;
+        String time = String.valueOf(now);
+        return time;
+    }
+
+    private Set<String> extractModelNames(List<MetricQueryTaskResult> taskResults) {
+        Set<String> modelNames = new LinkedHashSet<>();
+        for (MetricQueryTaskResult task : taskResults) {
+            if (!"all_model_invocation_details".equals(task.entity.getMetricName())) {
+                continue;
+            }
+            for (Map<String, Object> item : task.transformedVO.getResult()) {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> metric = (Map<String, Object>) item.get("metric");
+                if (metric == null) continue;
+                String modelName = toStringVal(metric.get("model_name"));
+                if (isValidModelName(modelName)) {
+                    modelNames.add(modelName);
+                }
+            }
+        }
+        return modelNames;
+    }
+
+    /**
+     * 过滤随机串/无效 model_name。
+     * 合法示例: qwen1.5-32b-qlora-fsdp-xintong-v4-merge-pyen
+     * 非法示例: adc897cbc1651d4762ad212c0e7195aea38f689b00eee86c6398f874a031039a
+     */
+    private boolean isValidModelName(String modelName) {
+        if (modelName == null || modelName.isEmpty()) {
+            return false;
+        }
+
+        String name = modelName.trim();
+
+        // 占位/无效值
+        if ("unknown".equalsIgnoreCase(name)
+                || "null".equalsIgnoreCase(name)
+                || "none".equalsIgnoreCase(name)
+                || "default".equalsIgnoreCase(name)
+                || "n/a".equalsIgnoreCase(name)) {
+            return false;
+        }
+
+        // UUID
+        if (name.matches("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")) {
+            return false;
+        }
+
+        // 长 hex 串（container_id / hash），32 位及以上纯十六进制
+        if (name.length() >= 32 && name.matches("^[0-9a-fA-F]+$")) {
+            return false;
+        }
+
+        // 纯数字
+        if (name.matches("^\\d+$")) {
+            return false;
+        }
+
+        // 合法模型名至少包含一个字母
+        if (!name.matches(".*[A-Za-z].*")) {
+            return false;
+        }
+
+        return true;
+    }
+    private List<ModelInvocationDetailsVo> mockData(){
+        List<ModelInvocationDetailsVo> result = new ArrayList<>();
+        ModelInvocationDetailsVo mock = new ModelInvocationDetailsVo();
+        mock.setModelName("Qwen2.5-72B"); // DeepSeek-R1-671B   GLM-4-PlUS   Legacy-LM-13B
+        mock.setVramCapacity("103.2");
+        mock.setTotalInvocations("588");
+        mock.setTotalTokens("78.2");
+        result.add(mock);
+
+        ModelInvocationDetailsVo mock1 = new ModelInvocationDetailsVo();
+        mock1.setModelName("DeepSeek-R1-671B"); // DeepSeek-R1-671B   GLM-4-PlUS   Legacy-LM-13B
+        mock1.setVramCapacity("203.2");
+        mock1.setTotalInvocations("888");
+        mock1.setTotalTokens("508.2");
+        result.add(mock1);
+
+        ModelInvocationDetailsVo mock2 = new ModelInvocationDetailsVo();
+        mock2.setModelName("GLM-4-PlUS"); // DeepSeek-R1-671B   GLM-4-PlUS   Legacy-LM-13B
+        mock2.setVramCapacity("303.2");
+        mock2.setTotalInvocations("659");
+        mock2.setTotalTokens("158.2");
+        result.add(mock2);
+        ModelInvocationDetailsVo mock3 = new ModelInvocationDetailsVo();
+        mock3.setModelName("Legacy-LM-13B"); // DeepSeek-R1-671B   GLM-4-PlUS   Legacy-LM-13B
+        mock3.setVramCapacity("603.2");
+        mock3.setTotalInvocations("702");
+        mock3.setTotalTokens("98.2");
+        result.add(mock3);
+        return result;
+    }
+
 }
