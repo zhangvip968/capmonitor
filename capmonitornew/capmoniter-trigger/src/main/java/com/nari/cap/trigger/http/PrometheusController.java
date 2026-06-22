@@ -44,6 +44,10 @@ public class PrometheusController {
     @Resource
     private MetricsCollectService metricsCollectService;
 
+    // 常量定义：秒/天、环比固定偏移7天
+    private static final long SEC_PER_DAY = 86400L;
+    private static final long COMPARE_OFFSET_DAY = 7L;
+    private static final long COMPARE_OFFSET_SEC = COMPARE_OFFSET_DAY * SEC_PER_DAY;
     /**
      * 触发全量网省真实数据模拟推送到VictoriaMetrics
      * <p>
@@ -298,7 +302,7 @@ public class PrometheusController {
     @Operation(summary = "多指标省份聚合查询", description = "根据多个指标名和区域编码，多线程并发查询VictoriaMetrics，将各指标结果按省份（province标签）分组聚合返回。省份名称通过 prom_region 表解析为中文名称。需传入 metricNames、region，可选 time")
     @PostMapping("/provinceMetrics")
     public Response<List<ProvinceMetricResultVO>> provinceMetrics(
-            @RequestBody ProvinceMetricsRequestVO request) {
+            @RequestBody ProvinceRangeMetricsRequestVO request) {
         // 参数校验
         if (request.getMetricNames() == null || request.getMetricNames().isEmpty()) {
             return Response.fail("metricNames不能为空");
@@ -310,9 +314,65 @@ public class PrometheusController {
             request.setDataSourceCode(".*");
         }
 
+
+
+        // 1. 获取基础入参
+        String rangeType = request.getRangeType();
+        long nowSec = System.currentTimeMillis() / 1000;
+        long currStartSec;  // 当前窗口起始时间戳
+        long currEndSec = nowSec; // 当前窗口结束=当前时间
+        long currWindowDay;      // 当前窗口总天数（d，对应模板$range）
+
+        switch (rangeType) {
+            case "7d":
+                currWindowDay = 7;
+                currStartSec = nowSec - currWindowDay * SEC_PER_DAY;
+                break;
+            case "1m":
+                currWindowDay = 30;
+                currStartSec = nowSec - currWindowDay * SEC_PER_DAY;
+                break;
+            case "6m":
+                currWindowDay = 180;
+                currStartSec = nowSec - currWindowDay * SEC_PER_DAY;
+                break;
+            case "custom":
+                // 自定义时间段：读取前端传入起止时间戳
+                if (StringUtils.isBlank(request.getStart()) || StringUtils.isBlank(request.getEnd())) {
+                    return Response.fail("自定义时间范围时 start 和 end 不能为空");
+                }
+                long customStart = Long.parseLong(request.getStart());
+                long customEnd = Long.parseLong(request.getEnd());
+                currStartSec = customStart;
+                currEndSec = customEnd;
+                // 计算自定义窗口总天数（向上取整）
+                long windowSec = customEnd - customStart;
+                currWindowDay = (windowSec + SEC_PER_DAY - 1) / SEC_PER_DAY;
+                break;
+            default:
+                return Response.fail("不支持的 rangeType: " + rangeType + "，支持 7d/1m/6m/custom");
+        }
+
+        // 2. 环比上期窗口时间戳（整体向前偏移7天）
+        long preStartSec = currStartSec - COMPARE_OFFSET_SEC;
+        long preEndSec = currEndSec - COMPARE_OFFSET_SEC;
+
+        // 3. 模板天单位参数（按需求定义）
+        // range：当前业务窗口天数 d
+        String range = currWindowDay + "d";
+        // rangeStart：子查询总读取天数 = 当前窗口 + 7天（覆盖上期+当前）
+        String rangeStart = (currWindowDay + COMPARE_OFFSET_DAY) + "d";
+        // rangeEnd：环比偏移基准天数固定7d
+        String rangeEnd = COMPARE_OFFSET_DAY + "d";
+        // 4. 时间戳字符串参数（供PromQL time()过滤使用）
+        String currTsStart = String.valueOf(currStartSec);
+        String currTsEnd = String.valueOf(currEndSec);
+        String preTsStart = String.valueOf(preStartSec);
+        String preTsEnd = String.valueOf(preEndSec);
+
         List<ProvinceMetricResultVO> result = prometheusService.queryMetricsByProvinceGrouped(
                 request.getMetricNames(), request.getRegion(), request.getDataSourceCode(),
-                request.getTime());
+                String.valueOf(nowSec), range, rangeStart, rangeEnd);
         return Response.success(result);
     }
 

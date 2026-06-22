@@ -1091,7 +1091,8 @@ public class PrometheusService {
     }
 
     public List<ProvinceMetricResultVO> queryMetricsByProvinceGrouped(
-            List<ProvinceMetricsQueryVO> queryVOList, String region, String dataSourceCode, String time) {
+            List<ProvinceMetricsQueryVO> queryVOList, String region, String dataSourceCode, String time,  String range,
+            String rangeStart, String rangeEnd) {
 
         // Step 1: 批量查询DB并关联 variables
         List<PromMetricLibEntity> entities = resolveMetricEntities(queryVOList, region);
@@ -1105,6 +1106,15 @@ public class PrometheusService {
             Map<String, String> variables = entity.getVariables();
             if (variables != null && StringUtils.isNotBlank(dataSourceCode)) {
                 variables.put("sourcePrometheus", dataSourceCode);
+            }
+            if(StringUtils.isNotBlank(range)) {
+                variables.put("range", range);
+            }
+            if(StringUtils.isNotBlank(rangeStart)) {
+                variables.put("rangeStart", rangeStart);
+            }
+            if(StringUtils.isNotBlank(rangeEnd)) {
+                variables.put("rangeEnd", rangeEnd);
             }
             futureList.add(asyncInstantQueryAndTransform(entity, time, variables));
         }
