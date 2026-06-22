@@ -12,6 +12,7 @@ import com.nari.cap.domain.prometheus.model.entity.PromMetricLibEntity;
 import com.nari.cap.domain.prometheus.model.valobj.*;
 import com.nari.cap.types.common.DashboardConstant;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
@@ -1102,7 +1103,7 @@ public class PrometheusService {
         List<CompletableFuture<MetricQueryTaskResult>> futureList = new ArrayList<>();
         for (PromMetricLibEntity entity : entities) {
             Map<String, String> variables = entity.getVariables();
-            if (variables != null && !variables.isEmpty()) {
+            if (variables != null && StringUtils.isNotBlank(dataSourceCode)) {
                 variables.put("sourcePrometheus", dataSourceCode);
             }
             futureList.add(asyncInstantQueryAndTransform(entity, time, variables));
@@ -1131,6 +1132,7 @@ public class PrometheusService {
             result.add(ProvinceMetricResultVO.builder()
                     .provinceCode(entry.getKey())
                     .provinceName(provinceNameMap.getOrDefault(entry.getKey(), entry.getKey()))
+                    .dataSourceCode(dataSourceCode)
                     .metrics(entry.getValue())
                     .build());
         }
@@ -1158,11 +1160,12 @@ public class PrometheusService {
      * @param start       开始时间戳（秒）
      * @param end         结束时间戳（秒）
      * @param step        步长，如 "1h"、"5m"
+     * @param dataSourceCode        数据来源
      * @return 按省份分组的区间指标数据列表
      */
     public List<ProvinceRangeMetricsResultVO> queryRangeMetricsByProvinceGrouped(
             List<ProvinceMetricsQueryVO> queryVOList, String region,
-            String start, String end, String step) {
+            String start, String end, String step, String dataSourceCode) {
 
         if (queryVOList == null || queryVOList.isEmpty()) {
             return Collections.emptyList();
@@ -1177,6 +1180,10 @@ public class PrometheusService {
         // Step 2: 多线程并发区间查询（Prometheus 优先，VM 回退）
         List<CompletableFuture<MetricQueryTaskResult>> futureList = new ArrayList<>();
         for (PromMetricLibEntity entity : entities) {
+            Map<String, String> variables = entity.getVariables();
+            if (variables != null && StringUtils.isNotBlank(dataSourceCode)) {
+                variables.put("sourcePrometheus", dataSourceCode);
+            }
             futureList.add(asyncRangeQueryAndTransform(entity, start, end, step));
         }
 
@@ -1203,6 +1210,7 @@ public class PrometheusService {
             result.add(ProvinceRangeMetricsResultVO.builder()
                     .provinceCode(entry.getKey())
                     .provinceName(provinceNameMap.getOrDefault(entry.getKey(), entry.getKey()))
+                    .dataSourceCode(dataSourceCode)
                     .metrics(entry.getValue())
                     .build());
         }
