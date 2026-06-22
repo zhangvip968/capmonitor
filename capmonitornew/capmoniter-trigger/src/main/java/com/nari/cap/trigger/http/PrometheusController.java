@@ -503,9 +503,16 @@ public class PrometheusController {
     }
 
     @PostMapping("/getPromMetricLibByName")
-    public PromMetricLib getPromMetricLibByName(@RequestBody String metricChnName){
+    public Response<PromMetricLib> getPromMetricLibByName(@RequestBody Map<String,String> request){
+        if (null  == request && !request.containsKey("metricChnName")) {
+            return Response.fail("参数异常 要喊 metricChnName");
+        }
+        if(!StringUtils.isNotBlank(request.get("metricChnName"))){
+            return Response.fail("请输入 metricChnName信息");
+        }
 
-        return prometheusService.getPromMetricLib(metricChnName);
+        String metricChnName = request.get("metricChnName");
+        return Response.success(prometheusService.getPromMetricLib(metricChnName));
     }
 
 }
