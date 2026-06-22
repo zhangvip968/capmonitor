@@ -396,7 +396,7 @@ public class PrometheusController {
     /**
      * 多指标省份区间查询
      * <p>
-     * 与 /provinceMetrics 类似，但使用区间查询（range query）获取一段时间内的采样序列。
+     * 与 provinceRangeMetrics 类似，但使用区间查询（range query）获取一段时间内的采样序列。
      * 支持预设时间范围（近7天/近1月/近半年）和自定义时间范围。
      * <p>
      * 返回每个省份下各指标的完整时间序列数据（values + timestamps 数组）。
@@ -463,7 +463,7 @@ public class PrometheusController {
     /**
      * 多指标省份区间查询
      * <p>
-     * 与 /provinceMetrics 类似，但使用区间查询（range query）获取一段时间内的采样序列。
+     * 与 /queryModelInvocationDetails 类似，但使用区间查询（range query）获取一段时间内的采样序列。
      * 支持预设时间范围（近7天/近1月/近半年）和自定义时间范围。
      * <p>
      * 返回每个省份下各指标的完整时间序列数据（values + timestamps 数组）。
