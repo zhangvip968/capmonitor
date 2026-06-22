@@ -1,0 +1,3 @@
+INSERT INTO cap.prom_region (id, region_code, region_name, parent_code, `level`, sort, status, remark, create_time, update_time) VALUES(1, '80-rgzn-prometheus', '人工智能平台', NULL, 1, 0, 1, '', '2026-06-15 17:51:17', '2026-06-18 18:29:38');
+INSERT INTO cap.prom_region (id, region_code, region_name, parent_code, `level`, sort, status, remark, create_time, update_time) VALUES(2, '11-npu-prometheus', '两库一平台', '', 1, 1, 1, '', '2026-06-15 17:51:17', '2026-06-18 18:29:38');
+INSERT INTO cap.prom_region (id, region_code, region_name, parent_code, `level`, sort, status, remark, create_time, update_time) VALUES(3, '6-xiaozhi-prometheus', '小智平台', '', 1, 2, 1, '', '2026-06-15 17:51:17', '2026-06-18 18:29:38');
