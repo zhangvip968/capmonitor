@@ -24,4 +24,7 @@ public class ProvinceMetricsRequestVO {
     @Schema(description = "查询时间戳（可选），不传时使用 VictoriaMetrics 服务端当前时间")
     private String time;
 
+    @Schema(description = "数据来源，如 80-rgzn-prometheus、11-npu-prometheus,6-xiaozhi-prometheus", example = "all")
+    private String dataSourceCode;
+
 }

@@ -28,4 +28,10 @@ public class ProvinceRangeMetricsResultVO {
 
     /** 该省份下的所有指标区间采样数据 */
     private List<ProvinceMetricRangeDataVO> metrics;
+
+    /** 数据来源编码 */
+    private String dataSourceCode;
+
+    /** 数据来源名称 */
+    private String dataSourceName;
 }

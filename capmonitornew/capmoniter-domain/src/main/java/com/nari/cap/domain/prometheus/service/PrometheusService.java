@@ -1096,7 +1096,7 @@ public class PrometheusService {
     }
 
     public List<ProvinceMetricResultVO> queryMetricsByProvinceGrouped(
-            List<ProvinceMetricsQueryVO> queryVOList, String region, String time) {
+            List<ProvinceMetricsQueryVO> queryVOList, String region, String dataSourceCode, String time) {
 
         // Step 1: 批量查询DB并关联 variables
         List<PromMetricLibEntity> entities = resolveMetricEntities(queryVOList, region);
@@ -1107,13 +1107,17 @@ public class PrometheusService {
         // Step 2: 多线程并发查询（Prometheus 优先，VM 回退）
         List<CompletableFuture<MetricQueryTaskResult>> futureList = new ArrayList<>();
         for (PromMetricLibEntity entity : entities) {
-            futureList.add(asyncInstantQueryAndTransform(entity, time, entity.getVariables()));
+            Map<String, String> variables = entity.getVariables();
+            if (variables != null && !variables.isEmpty()) {
+                variables.put("sourcePrometheus", dataSourceCode);
+            }
+            futureList.add(asyncInstantQueryAndTransform(entity, time, variables));
         }
 
         // Step 3: 等待全部完成，过滤成功结果
         List<MetricQueryTaskResult> taskResults = joinSuccessfulTaskResults(futureList);
 
-            if (taskResults.isEmpty()) {
+        if (taskResults.isEmpty()) {
             log.warn("All metric queries returned no data, region={}", region);
             return Collections.emptyList();
         }

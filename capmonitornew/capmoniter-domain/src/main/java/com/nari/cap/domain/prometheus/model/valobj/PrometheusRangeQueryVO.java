@@ -34,4 +34,10 @@ public class PrometheusRangeQueryVO {
     @Schema(description = "步长单位: s(秒)/m(分钟)/h(小时)/d(天)/w(周)/y(年)")
     private String stepUnit;
 
+    /**
+     * 新增数据来源
+     */
+    @Schema(description = "数据来源，如 80-rgzn-prometheus、11-npu-prometheus,6-xiaozhi-prometheus", example = "80-rgzn-prometheus")
+    private String dataSourceCode;
+
 }

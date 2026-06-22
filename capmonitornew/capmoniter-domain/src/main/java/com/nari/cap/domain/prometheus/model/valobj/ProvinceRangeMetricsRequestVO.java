@@ -38,4 +38,10 @@ public class ProvinceRangeMetricsRequestVO {
 
     @Schema(description = "自定义结束时间戳（秒），rangeType=custom 时必填")
     private String end;
+
+    /**
+     * 新增数据来源
+     */
+    @Schema(description = "数据来源，如 80-rgzn-prometheus、11-npu-prometheus,6-xiaozhi-prometheus", example = "80-rgzn-prometheus")
+    private String dataSourceCode;
 }
