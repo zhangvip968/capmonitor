@@ -314,7 +314,9 @@ public class PrometheusController {
         if (StringUtils.isBlank(request.getDataSourceCode())) {
             request.setDataSourceCode(".*");
         }
-
+        if (StringUtils.isBlank(request.getRangeType())) {
+            return Response.fail("rangeType不能为空");
+        }
 
 
         // 1. 获取基础入参
