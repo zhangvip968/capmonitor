@@ -20,6 +20,7 @@ import com.nari.cap.domain.prometheus.model.valobj.ProvinceMetricsQueryVO;
 import com.nari.cap.domain.prometheus.model.valobj.ProvinceRangeMetricsResultVO;
 import com.nari.cap.types.common.DashboardConstant;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
@@ -1108,7 +1109,7 @@ public class PrometheusService {
         List<CompletableFuture<MetricQueryTaskResult>> futureList = new ArrayList<>();
         for (PromMetricLibEntity entity : entities) {
             Map<String, String> variables = entity.getVariables();
-            if (variables != null && !variables.isEmpty()) {
+            if (variables != null && StringUtils.isNotBlank(dataSourceCode)) {
                 variables.put("sourcePrometheus", dataSourceCode);
             }
             futureList.add(asyncInstantQueryAndTransform(entity, time, variables));
@@ -1185,7 +1186,7 @@ public class PrometheusService {
         List<CompletableFuture<MetricQueryTaskResult>> futureList = new ArrayList<>();
         for (PromMetricLibEntity entity : entities) {
             Map<String, String> variables = entity.getVariables();
-            if (variables != null && !variables.isEmpty()) {
+            if (variables != null && StringUtils.isNotBlank(dataSourceCode)) {
                 variables.put("sourcePrometheus", dataSourceCode);
             }
             futureList.add(asyncRangeQueryAndTransform(entity, start, end, step));
