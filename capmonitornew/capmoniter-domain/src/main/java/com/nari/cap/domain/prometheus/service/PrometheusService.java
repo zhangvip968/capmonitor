@@ -1138,6 +1138,7 @@ public class PrometheusService {
             result.add(ProvinceMetricResultVO.builder()
                     .provinceCode(entry.getKey())
                     .provinceName(provinceNameMap.getOrDefault(entry.getKey(), entry.getKey()))
+                    .dataSourceCode(dataSourceCode)
                     .metrics(entry.getValue())
                     .build());
         }
@@ -1215,6 +1216,7 @@ public class PrometheusService {
             result.add(ProvinceRangeMetricsResultVO.builder()
                     .provinceCode(entry.getKey())
                     .provinceName(provinceNameMap.getOrDefault(entry.getKey(), entry.getKey()))
+                    .dataSourceCode(dataSourceCode)
                     .metrics(entry.getValue())
                     .build());
         }

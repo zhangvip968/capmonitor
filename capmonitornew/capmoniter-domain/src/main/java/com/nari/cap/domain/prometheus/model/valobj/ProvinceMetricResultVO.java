@@ -29,4 +29,10 @@ public class ProvinceMetricResultVO {
 
     /** 该省份下的所有指标数据 */
     private List<ProvinceMetricDataVO> metrics;
+
+    /** 数据来源编码 */
+    private String dataSourceCode;
+
+    /** 数据来源名称 */
+    private String dataSourceName;
 }
