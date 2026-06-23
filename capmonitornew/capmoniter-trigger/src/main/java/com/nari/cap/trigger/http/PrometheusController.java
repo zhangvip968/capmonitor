@@ -454,8 +454,70 @@ public class PrometheusController {
                 return Response.fail("不支持的 rangeType: " + request.getRangeType() + "，支持 7d/1m/6m/custom");
         }
 
+        // 1. 获取基础入参
+        String rangeType = request.getRangeType();
+        long nowSec = System.currentTimeMillis() / 1000;
+        long currStartSec;  // 当前窗口起始时间戳
+        long currEndSec = nowSec; // 当前窗口结束=当前时间
+        long currWindowDay;      // 当前窗口总天数
+
+        switch (rangeType) {
+            case "7d":
+                currWindowDay = 7;
+                currStartSec = nowSec - currWindowDay * SEC_PER_DAY;
+                break;
+            case "1m":
+                currWindowDay = 30;
+                currStartSec = nowSec - currWindowDay * SEC_PER_DAY;
+                break;
+            case "6m":
+                currWindowDay = 180;
+                currStartSec = nowSec - currWindowDay * SEC_PER_DAY;
+                break;
+            case "custom":
+                // 自定义时间段参数校验
+                String startStr = request.getStart();
+                String endStr = request.getEnd();
+                if (StringUtils.isBlank(startStr) || StringUtils.isBlank(endStr)) {
+                    return Response.fail("自定义时间范围时 start 和 end 不能为空");
+                }
+                long customStart;
+                long customEnd;
+                try {
+                    customStart = Long.parseLong(startStr);
+                    customEnd = Long.parseLong(endStr);
+                } catch (NumberFormatException e) {
+                    return Response.fail("自定义时间戳必须为数字");
+                }
+                // 时间合法性校验
+                if (customEnd <= customStart || customStart < 0) {
+                    return Response.fail("结束时间不能早于等于开始时间，时间戳不能为负数");
+                }
+                currStartSec = customStart;
+                currEndSec = customEnd;
+                // 计算自定义窗口总天数（向上取整）
+                long windowSec = customEnd - customStart;
+                currWindowDay = (windowSec + SEC_PER_DAY - 1) / SEC_PER_DAY;
+                break;
+            default:
+                return Response.fail("不支持的 rangeType: " + rangeType + "，支持 7d/1m/6m/custom");
+        }
+
+        // ===================== 核心优化：环比偏移 = 当前窗口自身时长 =====================
+        // 偏移总秒数 = 当前窗口天数 * 一天秒数
+        long compareOffsetSec = currWindowDay * SEC_PER_DAY;
+        // 上期窗口整体向前偏移一个完整窗口
+        long preStartSec = currStartSec - compareOffsetSec;
+        long preEndSec = currEndSec - compareOffsetSec;
+
+        // 2. 模板天单位参数
+        String range = currWindowDay + "d";
+        // rangeStart：子查询读取天数 = 当前窗口 + 一个偏移窗口时长
+        String rangeStart =  currWindowDay + "d";
+        // rangeEnd：环比偏移基准天数 = 当前窗口天数
+        String rangeEnd = (currWindowDay + currWindowDay) + "d";
         List<ProvinceRangeMetricsResultVO> result = prometheusService.queryRangeMetricsByProvinceGrouped(
-                request.getMetricNames(), request.getRegion(), start, end, request.getStep(), request.getDataSourceCode());
+                request.getMetricNames(), request.getRegion(), range, rangeStart, rangeEnd, start, end, request.getStep(), request.getDataSourceCode());
         return Response.success(result);
     }
 
@@ -531,4 +593,121 @@ public class PrometheusController {
         return Response.success(prometheusService.getPromMetricLib(metricChnName));
     }
 
+    @Operation(summary = "计算能力使用趋势", description = "")
+    @PostMapping("/getTrendOfComputingPowerUsage")
+    public Response<List<ProvinceRangeMetricsResultVO>> getTrendOfComputingPowerUsage(
+            @RequestBody ProvinceRangeMetricsRequestVO request) {
+        // 参数校验
+        if (request.getMetricNames() == null || request.getMetricNames().isEmpty()) {
+            return Response.fail("metricNames不能为空");
+        }
+        if (StringUtils.isBlank(request.getRegion())) {
+            return Response.fail("region不能为空");
+        }
+        if (StringUtils.isBlank(request.getRangeType())) {
+            return Response.fail("rangeType不能为空");
+        }
+        if (StringUtils.isBlank(request.getStep())) {
+            return Response.fail("step不能为空");
+        }
+        if (StringUtils.isBlank(request.getDataSourceCode())) {
+            request.setDataSourceCode(".*");
+        }
+
+        // 计算时间范围
+        String start;
+        String end;
+        long now = System.currentTimeMillis() / 1000;
+
+        switch (request.getRangeType()) {
+            case "7d":
+                start = String.valueOf(now - 7 * 24 * 3600);
+                end = String.valueOf(now);
+                break;
+            case "1m":
+                start = String.valueOf(now - 30 * 24 * 3600);
+                end = String.valueOf(now);
+                break;
+            case "6m":
+                start = String.valueOf(now - 180 * 24 * 3600);
+                end = String.valueOf(now);
+                break;
+            case "custom":
+                if (StringUtils.isBlank(request.getStart()) || StringUtils.isBlank(request.getEnd())) {
+                    return Response.fail("自定义时间范围时 start 和 end 不能为空");
+                }
+                start = request.getStart();
+                end = request.getEnd();
+                break;
+            default:
+                return Response.fail("不支持的 rangeType: " + request.getRangeType() + "，支持 7d/1m/6m/custom");
+        }
+
+        // 1. 获取基础入参
+        String rangeType = request.getRangeType();
+        long nowSec = System.currentTimeMillis() / 1000;
+        long currStartSec;  // 当前窗口起始时间戳
+        long currEndSec = nowSec; // 当前窗口结束=当前时间
+        long currWindowDay;      // 当前窗口总天数
+
+        switch (rangeType) {
+            case "7d":
+                currWindowDay = 7;
+                currStartSec = nowSec - currWindowDay * SEC_PER_DAY;
+                break;
+            case "1m":
+                currWindowDay = 30;
+                currStartSec = nowSec - currWindowDay * SEC_PER_DAY;
+                break;
+            case "6m":
+                currWindowDay = 180;
+                currStartSec = nowSec - currWindowDay * SEC_PER_DAY;
+                break;
+            case "custom":
+                // 自定义时间段参数校验
+                String startStr = request.getStart();
+                String endStr = request.getEnd();
+                if (StringUtils.isBlank(startStr) || StringUtils.isBlank(endStr)) {
+                    return Response.fail("自定义时间范围时 start 和 end 不能为空");
+                }
+                long customStart;
+                long customEnd;
+                try {
+                    customStart = Long.parseLong(startStr);
+                    customEnd = Long.parseLong(endStr);
+                } catch (NumberFormatException e) {
+                    return Response.fail("自定义时间戳必须为数字");
+                }
+                // 时间合法性校验
+                if (customEnd <= customStart || customStart < 0) {
+                    return Response.fail("结束时间不能早于等于开始时间，时间戳不能为负数");
+                }
+                currStartSec = customStart;
+                currEndSec = customEnd;
+                // 计算自定义窗口总天数（向上取整）
+                long windowSec = customEnd - customStart;
+                currWindowDay = (windowSec + SEC_PER_DAY - 1) / SEC_PER_DAY;
+                break;
+            default:
+                return Response.fail("不支持的 rangeType: " + rangeType + "，支持 7d/1m/6m/custom");
+        }
+
+        // ===================== 核心优化：环比偏移 = 当前窗口自身时长 =====================
+        // 偏移总秒数 = 当前窗口天数 * 一天秒数
+        long compareOffsetSec = currWindowDay * SEC_PER_DAY;
+        // 上期窗口整体向前偏移一个完整窗口
+        long preStartSec = currStartSec - compareOffsetSec;
+        long preEndSec = currEndSec - compareOffsetSec;
+
+        // 2. 模板天单位参数
+        String range = currWindowDay + "d";
+        // rangeStart：子查询读取天数 = 当前窗口 + 一个偏移窗口时长
+        String rangeStart =  currWindowDay + "d";
+        // rangeEnd：环比偏移基准天数 = 当前窗口天数
+        String rangeEnd = (currWindowDay + currWindowDay) + "d";
+        List<ProvinceRangeMetricsResultVO> result = prometheusService.queryRangeMetricsByProvinceGrouped(
+                request.getMetricNames(), request.getRegion(), range, rangeStart, rangeEnd, start, end, request.getStep(), request.getDataSourceCode());
+        return Response.success(result);
+
+    }
 }

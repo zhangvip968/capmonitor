@@ -1178,7 +1178,7 @@ public class PrometheusService {
      */
     public List<ProvinceRangeMetricsResultVO> queryRangeMetricsByProvinceGrouped(
             List<ProvinceMetricsQueryVO> queryVOList, String region,
-            String start, String end, String step, String dataSourceCode) {
+            String range, String rangeStart, String rangeEnd, String start, String end, String step, String dataSourceCode) {
 
         if (queryVOList == null || queryVOList.isEmpty()) {
             return Collections.emptyList();
@@ -1197,6 +1197,16 @@ public class PrometheusService {
             if (variables != null && StringUtils.isNotBlank(dataSourceCode)) {
                 variables.put("sourcePrometheus", dataSourceCode);
             }
+            if(StringUtils.isNotBlank(range)) {
+                variables.put("range", range);
+            }
+            if(StringUtils.isNotBlank(rangeStart)) {
+                variables.put("rangeStart", rangeStart);
+            }
+            if(StringUtils.isNotBlank(rangeEnd)) {
+                variables.put("rangeEnd", rangeEnd);
+            }
+            entity.setVariables(variables);
             futureList.add(asyncRangeQueryAndTransform(entity, start, end, step));
         }
 

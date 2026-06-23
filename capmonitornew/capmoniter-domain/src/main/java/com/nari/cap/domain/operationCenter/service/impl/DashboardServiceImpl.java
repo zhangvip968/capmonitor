@@ -442,7 +442,7 @@ public class DashboardServiceImpl implements DashboardService {
             if (useRange) {
                 // 区间查询：按省份聚合，取每指标最后一个采样点，构建5指标 metrics map
                 List<ProvinceRangeMetricsResultVO> rangeResults = prometheusService.queryRangeMetricsByProvinceGrouped(
-                        queryVOList, DEFAULT_METRIC_REGION, start, end, step, null);
+                        queryVOList, DEFAULT_METRIC_REGION, null, null, null,start, end, step, null);
                 if (rangeResults != null) {
                     for (ProvinceRangeMetricsResultVO pr : rangeResults) {
                         // 构建 metricName → 最后采样值 映射
